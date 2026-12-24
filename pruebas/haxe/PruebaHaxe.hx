@@ -58,6 +58,7 @@ class PruebaHaxe
 				case 'Sprite' | 'juego.Sprite': (Sprite : Dynamic);
 				case 'Lado': (Lado : Dynamic);
 				case 'Tween': (Tween : Dynamic);
+				case 'FlxTween': (Mueve : Dynamic);
 				default: LuaJ.resolveType(name);
 			}
 		};
@@ -72,6 +73,7 @@ class PruebaHaxe
 		fallas();
 		clases();
 		otros();
+		tresD();
 		memoria();
 
 		decir('PruebaHaxe: $bien bien, $mal mal (LuaJ ${LuaJ.version()})');
@@ -530,6 +532,128 @@ local c = chart('x.osu') bpm = c.bpm n = #c.notes carril = c.notes[2].lane archi
 		s.destroy();
 	}
 
+	/** Las escenas 3D (haxe/escena3d.luajx), con unas funciones 3D de mentira. */
+	static function tresD():Void
+	{
+		var hecho:Array<String> = [];
+		var funciones:Map<String, Dynamic> = [
+			'make3DScene' => function(tag:String, w:Int, h:Int) {
+				hecho.push('escena $tag $w $h');
+				var e = new Cosa('escena');
+				e.view = new Cosa('camara');
+				return e;
+			},
+			'add3DScene' => function(e:Cosa, front:Bool) hecho.push('agregar ${e.nombre} $front'),
+			'set3DSky' => function(e:Cosa, v:String) hecho.push('cielo $v'),
+			'make3DCube' => function(tag:String, e:Cosa, w:Float, h:Float, d:Float, paint:Dynamic, repeat:Float) {
+				hecho.push('cubo en ${e.nombre} $w $h $d $paint $repeat');
+				return new Cosa('cubo');
+			},
+			'make3DPlane' => function(tag:String, e:Cosa, w:Float, h:Float, paint:Dynamic, repeat:Float, facing:String) {
+				hecho.push('plano $w $h $paint $repeat $facing');
+				return new Cosa('plano');
+			},
+			'make3DShape' => function(tag:String, e:Cosa, shape:String, w:Float, h:Null<Float>, paint:Dynamic, repeat:Float, sides:Int) {
+				hecho.push('forma $shape $w $paint');
+				return new Cosa(shape);
+			},
+			'make3DGroup' => function(tag:String, e:Cosa) return new Cosa('grupo'),
+			'set3DPosition' => function(o:Cosa, ?x:Float, ?y:Float, ?z:Float) {
+				if (x != null) o.x = x;
+				if (y != null) o.y = y;
+				if (z != null) o.z = z;
+			},
+			'set3DAngle' => function(o:Cosa, ?x:Float, ?y:Float, ?z:Float) hecho.push('girar $x $y $z'),
+			'set3DColor' => function(o:Cosa, c:Dynamic) hecho.push('pintar ${o.nombre} $c'),
+			'add3DBody' => function(o:Cosa, mass:Float, ?bounce:Float, ?shape:String) {
+				hecho.push('cuerpo ${o.nombre} $mass $bounce $shape');
+				var cuerpo = new Cosa('cuerpo');
+				cuerpo.object = o;
+				Juego.cuerpo = cuerpo;
+				return cuerpo;
+			},
+			'tilt3D' => function(tag:String, o:Dynamic) {
+				hecho.push('inclinar $o');
+				return new Cosa('giro');
+			}
+		];
+		LuaJ.function3D = name -> funciones.get(name);
+		var idioma:String = LuaJ.language;
+		LuaJ.language = 'en';
+
+		var s = script("
+			mundo = escena3D {'mundo', fondo = '101830', ancho = 640, alto = 360, camara = {0, 2, 8, mira = {8, 2, 0}, fov = 60}}
+			caja = mundo:cubo {1, 2, 3, color = 'FF0000', tamaño = 2}
+			caja.x += 5
+			caja.y = caja.y * 2
+			caja.color = '00FF00'
+			lugar = `{caja.x} {caja.y} {caja.z}`
+			camara = `{mundo.camara.z} {mundo.camara.fov} {math.round(mundo.camara.angleY)}`
+			mundo:piso {ancho = 30, largo = 20, imagen = 'pasto', repetir = 4}
+			mundo:pelota {ancho = 3, color = '0000FF'}
+			saludo = caja:saludar('todos')
+			local grupo = mundo:grupo()
+			grupo:cube {size = 3, image = 'ladrillos', tile = 2}
+			mundo.fondo = 'FFFFFF'
+			mundo:camara {x = 4, tiempo = 2, ease = 'linear'}
+			camarax = mundo.camara.x
+			movida = caja:mover({z = 9}, 3)
+			cajaz = caja.z
+			misma = mundo:cubo() ~= caja and caja == caja
+			giro = girar3D('bf', 10, 20)
+			girada = `{giro.angleX} {giro.angleY}`
+		");
+		igual(errores.length, 0, 'sin errores 3D ' + errores);
+		igual(hecho.join('|'),
+			'escena mundo 640 360|cielo 101830|agregar escena false|cubo en escena 2 2 2 FF0000 1|pintar cubo 00FF00|plano 30 20 pasto 4 y'
+			+ '|forma sphere 3 0000FF|cubo en grupo 3 3 3 ladrillos 2|cielo FFFFFF|cubo en escena 1 1 1 null 1|inclinar bf', 'lo que se creó');
+		igual(s.get('lugar'), '6 4 3', 'posición');
+		igual(s.get('camara'), '8 60 -45', 'cámara');
+		igual(s.get('camarax'), 4, 'cámara que se mueve');
+		igual(s.get('saludo'), 'cubo saluda a todos', 'método del objeto de adentro');
+		igual(s.get('movida'), 'tween 3', 'mover');
+		igual(s.get('cajaz'), 9, 'mover (valor)');
+		igual(s.get('misma'), true, 'comparar');
+		igual(s.get('girada'), '10 20', 'girar3D');
+		igual(Std.isOfType(s.get('caja'), Cosa), true, 'al motor le llega el objeto');
+
+		// la física
+		hecho.resize(0);
+		s = script("
+			local world = scene3D {add = false}
+			chocado = 'nada'
+			local wall = world:cube {mass = 0}
+			local ball = world:ball {x = 1, mass = 2, bounce = 0.5, onHit = other -> do chocado = other == wall and 'pared' or tostring(other) end}
+			ball:push(1, 2)
+			ball:empujar(0, 5, 0)
+			piso = ball:grounded()
+		");
+		igual(errores.length, 0, 'sin errores de física ' + errores);
+		igual(hecho.join('|'), 'escena null 1280 720|cubo en escena 1 1 1 null 1|cuerpo cubo 0 null null|forma sphere 1 null|cuerpo sphere 2 0.5 null', 'física');
+		igual(Juego.cuerpo.empujes, '1,2,0 0,5,0 ', 'empujar');
+		igual(s.get('piso'), true, 'en el piso');
+		Juego.cuerpo.onHit(null);
+		igual(s.get('chocado'), 'nil', 'choca con el piso');
+
+		// los errores dicen la línea del script
+		script("
+			local m = escena3D {agregar = false}
+			m:cubo {colr = 'FF0000'}
+		");
+		igual(errores[0], "prueba.luajx:3: 3D option 'colr' not found (did you mean 'color'?)", 'opción que no existe');
+		LuaJ.language = 'es';
+		script("
+			local m = escena3D {agregar = false}
+			m:cubo {
+				nada = 5}
+		");
+		tiene(errores[0], "no existe la opción 'nada'", 'opción que no existe (es)');
+		LuaJ.function3D = null;
+		script("\nescena3D()");
+		igual(errores[0], 'prueba.luajx:2: este engine no tiene 3D (falta la función make3DScene)', 'sin 3D');
+		LuaJ.language = idioma;
+	}
+
 	static function memoria():Void
 	{
 		var s = script("
@@ -560,6 +684,7 @@ local c = chart('x.osu') bpm = c.bpm n = #c.notes carril = c.notes[2].lane archi
 class Juego
 {
 	public static var instance:Juego;
+	public static var cuerpo:Cosa;
 
 	public var health:Float = 1;
 	public var paused:Bool = false;
@@ -625,6 +750,47 @@ class Texto extends Sprite
 {
 	override public function toString():String
 		return 'Texto';
+}
+
+/** Algo de una escena 3D: la escena, un cubo, la cámara o la física de un cubo. */
+@:keep
+class Cosa
+{
+	public var nombre:String;
+	public var x:Float = 0;
+	public var y:Float = 0;
+	public var z:Float = 0;
+	public var angleX:Float = 0;
+	public var angleY:Float = 0;
+	public var angleZ:Float = 0;
+	public var fov:Float = 45;
+	public var visible:Bool = true;
+	public var view:Cosa;
+	public var object:Cosa;
+	public var onHit:Dynamic;
+	public var grounded:Bool = true;
+	public var empujes:String = '';
+
+	public function new(nombre:String)
+		this.nombre = nombre;
+
+	public function saludar(a:String):String
+		return '$nombre saluda a $a';
+
+	public function push(x:Float, y:Float, z:Float):Void
+		empujes += '$x,$y,$z ';
+}
+
+/** Como FlxTween. */
+@:keep
+class Mueve
+{
+	public static function tween(obj:Dynamic, valores:Dynamic, tiempo:Float, ?opciones:Dynamic):String
+	{
+		for (campo in Reflect.fields(valores))
+			Reflect.setProperty(obj, campo, Reflect.field(valores, campo));
+		return 'tween $tiempo';
+	}
 }
 
 /** Como el Manager de FunkinModchart. */

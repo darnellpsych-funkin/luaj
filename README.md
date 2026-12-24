@@ -151,6 +151,65 @@ También están `mod('drunk')` (el valor que tiene ahora), `mod('drunk', 0.5)` (
 
 En los `.luaj` y `.luajx` también se pueden usar los modcharts, con las funciones de cada engine (`startModchart`, `easeModifier`...).
 
+## 3D
+
+En los engines que tienen [FoxLite](https://github.com/dwdvIl/foxlite) (Flux Engine, Flux Slice Engine y su versión del juego base) un mundo en 3D se arma así:
+
+```lua
+local mundo, casa
+
+function onCreate()
+	mundo = escena3D {fondo = '182848', camara = {0, 3, 9, mira = {0, 1, 0}}}  -- queda atrás de los personajes
+	mundo:luz {'sol', angulo = {-50, 30}, sombra = true}
+	mundo:piso {ancho = 30, largo = 30, imagen = 'pasto', repetir = 8}         -- images/pasto.png
+	casa = mundo:modelo {'casa', 4, 0, -2, escala = 2}                         -- models/casa.glb (o .gltf, .obj)
+	mundo:cubo {-4, 0.5, 0, color = 'FF4040'}
+	mundo:sprite {'gf', 0, 0, -4, alto = 3}                                    -- un personaje, adentro del mundo
+	mundo:texto {'¡Hola!', 0, 4, -4, color = 'FFFF40'}
+end
+
+function onUpdate(elapsed)
+	casa.angleY += 30 * elapsed
+end
+
+function onBeatHit()
+	if curBeat == 32 then mundo:camara {z = 4, mira = casa, tiempo = 1, ease = 'quadOut'} end
+end
+```
+
+**Lo que se crea** (en la escena o en un grupo): `cubo`, `piso`, `pared`, `esfera` (o `pelota`), `cilindro`, `cono`, `dona`, `capsula`, `modelo`, `sprite`, `texto`, `luz` (`'sol'`, `'foco'`, `'reflector'` o `'area'`) y `grupo` (lo que se crea en él se mueve con él).
+
+**Las opciones**, en el orden que sea: los números sueltos son `x`, `y`, `z`, y además `ancho`, `alto`, `largo`, `tamaño`, `color`, `imagen`, `repetir`, `angulo` (un número, o `{x, y, z}`), `escala`, `visible`, `animacion`, `nombre` (para usarlo desde otro script) y, en las luces, `fuerza` y `sombra`. En `escena3D`: `fondo` (un color o una imagen panorámica), `ambiente`, `niebla = {color, desde, hasta}`, `camara`, `ancho` y `alto` (con cuántos píxeles se dibuja), y `delante = true` para que quede adelante de todo. Una opción mal escrita da un error.
+
+**Cada cosa** tiene `x`, `y`, `z`, `angleX`, `angleY`, `angleZ`, `visible`, `color`, `imagen` y `escala`, y:
+
+```lua
+casa:mover({x = 3, angleY = 90}, 1, 'quadOut')   -- un tween
+casa:animar('Abrir', {loop = false})             -- las animaciones del modelo; casa:animaciones() dice cuáles hay
+casa:mirar(pelota)
+letrero.texto = 'Chau'
+casa:quitar()
+```
+
+**Física**: con `masa` o `rebote` se cae y choca. Con `masa = 0` queda fijo, y los demás chocan con él.
+
+```lua
+local pelota = mundo:pelota {0, 6, 0, masa = 1, rebote = 0.8}
+pelota:empujar(0, 5, 0)
+pelota:velocidad(2)                              -- vx, vy, vz (lo que no se pone queda como estaba)
+pelota:alChocar(otro -> print(otro or 'el piso'))
+mundo:gravedad(20, 0)                            -- cuánto cae todo, y la altura del piso (false: sin piso)
+```
+
+**Sin escena**, un personaje o cualquier sprite se gira en 3D con perspectiva:
+
+```lua
+local giro = girar3D(bf, {angulo = {0, 40}, sombra = 0.5})
+giro:mover({angleY = 360}, 2)
+```
+
+Todo tiene también su nombre en inglés (`scene3D`, `world:floor {width = 30}`, `ball:push(0, 5)`, `turn3D`), y las funciones 3D del engine (`make3DCube`, `set3DColor`...) devuelven y reciben estos mismos objetos. Hay un ejemplo completo en [`ejemplos/mundo3d.luaj`](ejemplos/mundo3d.luaj).
+
 ## Módulos
 
 `require('utiles')` busca `utiles.luajx`, `.luaj`, `.lua`, `.luau`, `.luauc` y `.tss` al lado del script, en `scripts/` y en la carpeta del mod. Lo que devuelve el archivo con `return` es el módulo. Los `.lua` se leen con la sintaxis de Lua de siempre.
@@ -210,7 +269,7 @@ script.call('onBeatHit');
 script.destroy();
 ```
 
-Todo lo que se puede cambiar (cómo se buscan las clases, los archivos, los mensajes, otros lenguajes para `require`) está explicado en [`src/luaj/LuaJ.hx`](src/luaj/LuaJ.hx). Para un engine con las funciones de Lua de Psych, mira cómo lo hace Flux Engine en [`FluxLuaJPsych.hx`](https://github.com/darnellpsych-funkin/FNF-FluxEngine/blob/main/source/flux/scripting/FluxLuaJPsych.hx).
+Todo lo que se puede cambiar (cómo se buscan las clases, los archivos, los mensajes, otros lenguajes para `require`) está explicado en [`src/luaj/LuaJ.hx`](src/luaj/LuaJ.hx). Las escenas 3D usan las funciones que devuelve `LuaJ.function3D(nombre)`: las de Flux están en [`Flux3D.hx`](https://github.com/darnellpsych-funkin/FNF-FluxEngine/blob/main/source/flux/foxlite/Flux3D.hx). Para un engine con las funciones de Lua de Psych, mira cómo lo hace Flux Engine en [`FluxLuaJPsych.hx`](https://github.com/darnellpsych-funkin/FNF-FluxEngine/blob/main/source/flux/scripting/FluxLuaJPsych.hx).
 
 En HTML5 la VM va en un archivo aparte: `herramientas/web.sh` crea `luaj_web.js` (hace falta Emscripten) y la página lo tiene que cargar antes que el juego.
 
@@ -229,6 +288,7 @@ Las pruebas: `./luaj pruebas/sintaxis.luaj` (y las demás de `pruebas/`), y las 
 ## Créditos
 
 - [Lua](https://www.lua.org), de Roberto Ierusalimschy, Waldemar Celes y Luiz Henrique de Figueiredo (PUC-Rio). LuaJ es un fork de [su repositorio](https://github.com/lua/lua) (ver [`LUA.md`](LUA.md)). Lo que cambia en sus archivos está marcado con `LuaJ`.
+- El 3D es de [FoxLite](https://github.com/dwdvIl/foxlite), de dwdvIl (con ayuda de Kuru-Bot).
 - Ideas de la sintaxis: [Luau](https://luau.org), Haxe y JavaScript. Los modcharts se escriben como los de [Mirin Template](https://github.com/XeroOl/notitg-mirin).
 - El código de LuaJ está hecho con IA (Claude).
 
