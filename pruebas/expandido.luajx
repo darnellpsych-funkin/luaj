@@ -306,6 +306,89 @@ do
 	igual(Con():sumar({1, 2, 3}).n, 6); igual(Con().cosa, "cosa?")
 end
 
+-- los métodos se llaman con ':' o con '.', y se pueden pasar como una función ----
+do
+	class Contador
+		total = 0
+		nombres = {}
+		function sumar(n = 1) this.total += n return this end
+		function dos() this.sumar() this.sumar(1) return this.total end
+		function leer() return this.total end
+		function anotar(...) for i, v in {...} do table.insert(this.nombres, v) end return select('#', ...) end
+		function pausa(a) local b = coroutine.yield(a) return this.total + b end
+		static function cero() return 0 end
+		get listo -> this.leer() > 0
+	end
+	local c = new Contador()
+	igual(c.sumar(3), c); igual(c.sumar().total, 4)
+	igual(c:dos(), 6); igual(c.dos(), 8)
+	local f = c.sumar
+	f(2) igual(c.total, 10)
+	igual(c.sumar, f); igual(c.sumar == Contador().sumar, false)  -- siempre la misma, una por objeto
+	igual(Contador.sumar(c, 1).total, 11); igual(Contador.sumar == c.sumar, false)
+	igual(Contador.cero(), 0); igual(c.cero(), 0)
+	igual(c.listo, true); igual(Contador().listo, false)
+	local nombre = "sumar"
+	igual(c["sumar"](1).total, 12); igual(c[nombre](1).total, 13); igual(c["su" .. "mar"]().total, 14)
+	igual(Contador().sumar(5).leer(), 5)
+	igual(c.anotar(1, nil, 3), 3); igual(c.anotar(), 0); igual(#c.nombres, 2)
+	igual(c?.leer(), 14); igual(c.nada?.leer(), nil)
+	local {leer} = c
+	igual(leer(), 14)
+
+	class Doble extends Contador
+		function sumar(n = 1) super.sumar(n * 2) return this end
+	end
+	local d = Doble()
+	igual(d.sumar(2).total, 4); igual(d.leer(), 4); igual(d.dos(), 8)
+	function Contador:restar(n) self.total -= n return self.total end
+	igual(d.restar(1), 7)
+
+	-- una función guardada en el objeto no recibe el objeto
+	c.fn = x -> x
+	igual(c.fn(7), 7)
+	class Boton
+		function new(f) this.clic = f end
+	end
+	local b = Boton(c.sumar)
+	b.clic(6) igual(c.total, 20)
+
+	-- se puede esperar adentro
+	local co = coroutine.wrap(() -> c.pausa("a"))
+	igual(co(), "a"); igual(co(5), 25)
+
+	-- lo que tiene '__index'
+	class Libre
+		x = 1
+		function leer() return this.x end
+		function __index(k) return k end
+	end
+	igual(Libre().leer(), 1); igual(Libre().otra, "otra")
+
+	-- unir un método no guarda el objeto para siempre
+	local debil = setmetatable({}, {__mode = "k"})
+	do
+		local x = Contador()
+		x.sumar() x.leer()
+		debil[x] = true
+	end
+	collectgarbage() collectgarbage()
+	igual(next(debil), nil)
+
+	-- en un objeto temporal, juntando la basura en el medio
+	class Bulto
+		n = 0
+		lista = {}
+		function new(n) this.n = n end
+		get basura() collectgarbage() return this end
+		function ver() return this.n end
+	end
+	local bien = true
+	for i = 1, 50 do bien = bien && Bulto(i).basura.ver() == i end
+	igual(bien, true)
+	Contador, Doble, Boton, Libre, Bulto = nil
+end
+
 -- import -----------------------------------------------------------------------
 do
 	local pedidas = {}

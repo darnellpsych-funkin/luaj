@@ -393,6 +393,42 @@ function n() local t = {} t.x.y = 1 end");
 		igual(s.get('mismo'), true, 'import');
 		igual(Std.isOfType(j.datos[0], LuaJTable), true, 'LuaJTable');
 		igual((j.datos[0] : LuaJTable).get('v'), 7, 'LuaJTable.get');
+
+		// los métodos se llaman con ':' o con '.', y se pueden pasar como una función
+		j.datos = [];
+		s.runCode("
+			class Luz extends Sprite
+				veces = 0
+				function prender(n = 1) this.veces += n this.x = this.veces return this end
+				function listo(t) this.prender(10) visto = t end
+				function todo() this.prender() this.prender() return this.jugar('w') end
+			end
+			luz = Luz(0, 0)
+			luz.prender(2).prender()
+			luzTodo = luz.todo()
+			luzX = luz.x
+			datos.push(luz.listo)
+			datos.push(luz.listo)
+		");
+		igual(errores.length, 0, 'métodos con un punto ' + errores);
+		igual(s.get('luzTodo'), 'nada', 'método de Haxe con this.'); igual(s.get('luzX'), 5, 'this.metodo()');
+		igual(j.datos[0] == j.datos[1], true, 'el mismo método');
+		j.datos[0]('algo');
+		igual(s.get('visto'), 'algo', 'método llamado desde Haxe');
+		s.runCode('luzX = luz.x');
+		igual(s.get('luzX'), 15, 'método llamado desde Haxe con su objeto');
+		// con muchos textos distintos el código usa otras instrucciones
+		j.boyfriend.jugadas = [];
+		s.runCode([for (i in 0...400) 'v$i = "t$i"'].join('\n') + "
+			bf:jugar('muchos')
+			bf.jugar('más')
+			luz:prender(1)
+			luz.prender(1)
+			luzX = luz.x
+		");
+		igual(errores.length, 0, 'muchos textos ' + errores);
+		igual(j.boyfriend.jugadas.join(','), 'muchos false,más false', 'métodos con muchos textos');
+		igual(s.get('luzX'), 17, 'métodos de una clase con muchos textos');
 		s.destroy();
 	}
 

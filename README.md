@@ -129,6 +129,8 @@ end
 
 Las clases pueden extender a otra del script o a una del juego. `is(objeto, Clase)` dice si es de esa clase.
 
+Sus métodos también se llaman con `.` o con `:` (`jefe.golpear(5)`), y se pueden pasar como cualquier función: `FlxG.signals.postUpdate.add(this.actualizar)`.
+
 ## Modcharts y charts (`.luajxx`)
 
 Usa [FunkinModchart](https://github.com/TheoDevelops/FunkinModchart): valen todos sus modificadores. Se escribe suelto en el script, sin esperar a que estén las flechas:

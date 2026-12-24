@@ -30,7 +30,7 @@ function onCreatePost()
 end
 
 function onUpdate(elapsed)
-	for _, estrella in estrellas do estrella:girar(elapsed) end
+	for _, estrella in estrellas do estrella.girar(elapsed) end
 end
 
 function onEvent(nombre, valor1, valor2)
