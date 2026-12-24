@@ -18,6 +18,8 @@
 #include "ldebug.h"
 #include "ldo.h"
 #include "lfunc.h"
+#include "lgc.h"
+#include "ljvm.h"
 #include "lmem.h"
 #include "lobject.h"
 #include "lstring.h"
@@ -233,6 +235,14 @@ static void loadConstants (LoadState *S, Proto *f) {
           error(S, "bad format for constant string");
         setsvalue2n(S->L, o, f->source);  /* save it in the right place */
         f->source = NULL;
+        break;
+      }
+      case LUA_VLCL: {  /* LuaJ: function of its library */
+        TValue func;
+        if (!luaJ_libget(S->L, loadInt(S), &func))
+          error(S, "LuaJ library is not open");
+        setobj2n(S->L, o, &func);
+        luaC_barrier(S->L, f, o);
         break;
       }
       default: error(S, "invalid constant");

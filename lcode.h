@@ -99,6 +99,9 @@ LUAI_FUNC void luaK_settablesize (FuncState *fs, int pc,
                                   int ra, int asize, int hsize);
 LUAI_FUNC void luaK_setlist (FuncState *fs, int base, int nelems, int tostore);
 LUAI_FUNC void luaK_finish (FuncState *fs);
+/* LuaJ */
+LUAI_FUNC void luaK_jlib (FuncState *fs, int reg, int n);
+LUAI_FUNC int luaK_jnil (FuncState *fs, int reg, int cond);
 LUAI_FUNC l_noret luaK_semerror (LexState *ls, const char *fmt, ...);
 
 

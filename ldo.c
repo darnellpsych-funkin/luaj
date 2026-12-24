@@ -21,6 +21,7 @@
 #include "ldo.h"
 #include "lfunc.h"
 #include "lgc.h"
+#include "ljvm.h"
 #include "lmem.h"
 #include "lobject.h"
 #include "lopcodes.h"
@@ -1089,6 +1090,7 @@ TStatus luaD_pcall (lua_State *L, Pfunc func, void *u, ptrdiff_t old_top,
 struct SParser {  /* data to 'f_parser' */
   ZIO *z;
   Mbuffer buff;  /* dynamic structure used by the scanner */
+  Mbuffer src;  /* LuaJ: whole source */
   Dyndata dyd;  /* dynamic structures used by the parser */
   const char *mode;
   const char *name;
@@ -1128,8 +1130,12 @@ static void f_parser (lua_State *L, void *ud) {
     cl = luaU_undump(L, p->z, anchor, p->name, fixed);
   }
   else {
+    int dialect = luaJ_dialect(L, p->mode);  /* LuaJ */
     checkmode(L, mode, "text");
-    cl = luaY_parser(L, p->z, anchor, &p->buff, &p->dyd, p->name, c);
+    if (dialect & LUAJ_SYNTAX)
+      luaJ_wholesource(L, p->z, &p->src, c);
+    cl = luaY_parser(L, p->z, anchor, &p->buff, &p->dyd, p->name, c,
+                     dialect);
   }
   L->top.p = restorestack(L, otop);  /* restore stack */
   setclLvalue2s(L, L->top.p++, cl);  /* push closure */
@@ -1162,8 +1168,10 @@ TStatus luaD_protectedparser (lua_State *L, ZIO *z, const char *name,
   p.dyd.gt.arr = NULL; p.dyd.gt.size = 0;
   p.dyd.label.arr = NULL; p.dyd.label.size = 0;
   luaZ_initbuffer(L, &p.buff);
+  luaZ_initbuffer(L, &p.src);
   status = luaD_pcall(L, f_parser, &p, savestack(L, L->top.p), L->errfunc);
   luaZ_freebuffer(L, &p.buff);
+  luaZ_freebuffer(L, &p.src);
   luaM_freearray(L, p.dyd.actvar.arr, cast_sizet(p.dyd.actvar.size));
   luaM_freearray(L, p.dyd.gt.arr, cast_sizet(p.dyd.gt.size));
   luaM_freearray(L, p.dyd.label.arr, cast_sizet(p.dyd.label.size));

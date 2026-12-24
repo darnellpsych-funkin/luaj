@@ -1,0 +1,12 @@
+{
+	"name": "luaj",
+	"url": "https://github.com/darnellpsych-funkin/luaj",
+	"license": "MIT",
+	"description": "LuaJ, addon de Lua para FNF: Lua 5.5 con sintaxis corta, clases, esperas y los objetos del juego directo. Los .lua de Psych Engine funcionan como .luaj.",
+	"tags": ["fnf", "lua", "scripting", "psych", "flixel"],
+	"version": "0.1.0",
+	"releasenote": "Primera versión.",
+	"classPath": "src",
+	"contributors": ["darnellpsych-funkin"],
+	"dependencies": {}
+}

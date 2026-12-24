@@ -1927,6 +1927,40 @@ static int finaltarget (Instruction *code, int i) {
 
 
 /*
+** LuaJ: loads function 'n' of the LuaJ library into register 'reg'. The
+** function itself goes to the list of constants, so the code does not
+** depend on the globals of the script.
+*/
+void luaK_jlib (FuncState *fs, int reg, int n) {
+  static const char keys[LUAJ_NLIB + 1] = {0};  /* only for their addresses */
+  LexState *ls = fs->ls;
+  TValue key, func;
+  if (ls->jlib == NULL || tagisempty(luaH_getint(ls->jlib, n, &func)))
+    luaK_semerror(ls, "LuaJ library is not open");
+  setpvalue(&key, cast_voidp(&keys[n]));
+  luaK_codek(fs, reg, k2proto(fs, &key, &func));
+}
+
+
+/*
+** LuaJ: jumps if register 'reg' is nil ('cond' == 1) or if it is not
+** nil ('cond' == 0). Returns the jump.
+*/
+int luaK_jnil (FuncState *fs, int reg, int cond) {
+  int k = nilK(fs);
+  if (k <= MAXINDEXRK)
+    return condjump(fs, OP_EQK, reg, k, 0, cond);
+  else {  /* too many constants; compares with a register */
+    int nilreg = fs->freereg;
+    luaK_reserveregs(fs, 1);
+    luaK_nil(fs, nilreg, 1);
+    fs->freereg--;
+    return condjump(fs, OP_EQ, reg, nilreg, 0, cond);
+  }
+}
+
+
+/*
 ** Do a final pass over the code of a function, doing small peephole
 ** optimizations and adjustments.
 */

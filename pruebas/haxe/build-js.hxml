@@ -1,0 +1,7 @@
+# Lo mismo en JavaScript, con la VM de herramientas/web.sh:
+#   ../../herramientas/web.sh . && haxe build-js.hxml && cat luaj_web.js prueba.js | node
+-cp ../../src
+-cp .
+-main PruebaHaxe
+-js prueba.js
+-D js-es=6

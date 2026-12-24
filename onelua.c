@@ -18,8 +18,10 @@
 /* default is to build the full interpreter */
 #ifndef MAKE_LIB
 #ifndef MAKE_LUAC
+#ifndef MAKE_LUAJ  /* LuaJ: its interpreter ('luaj.c') */
 #ifndef MAKE_LUA
 #define MAKE_LUA
+#endif
 #endif
 #endif
 #endif
@@ -101,6 +103,7 @@
 #include "ldo.c"
 #include "lvm.c"
 #include "lapi.c"
+#include "ljvm.c"  /* LuaJ */
 
 /* auxiliary library -- used by all */
 #include "lauxlib.c"
@@ -118,6 +121,7 @@
 #include "ltablib.c"
 #include "lutf8lib.c"
 #include "linit.c"
+#include "ljlib.c"  /* LuaJ */
 #endif
 
 /* test library -- used only for internal development */
@@ -128,6 +132,11 @@
 /* lua */
 #ifdef MAKE_LUA
 #include "lua.c"
+#endif
+
+/* luaj */
+#ifdef MAKE_LUAJ
+#include "luaj.c"
 #endif
 
 /* luac */

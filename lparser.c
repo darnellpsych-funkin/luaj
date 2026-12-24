@@ -18,7 +18,9 @@
 #include "lcode.h"
 #include "ldebug.h"
 #include "ldo.h"
+#include "lctype.h"
 #include "lfunc.h"
+#include "ljvm.h"
 #include "llex.h"
 #include "lmem.h"
 #include "lobject.h"
@@ -54,6 +56,7 @@ typedef struct BlockCnt {
   lu_byte upval;  /* true if some variable in the block is an upvalue */
   lu_byte isloop;  /* 1 if 'block' is a loop; 2 if it has pending breaks */
   lu_byte insidetbc;  /* true if inside the scope of a to-be-closed var. */
+  lu_byte jcont;  /* LuaJ: loop has a pending 'continue' */
 } BlockCnt;
 
 
@@ -63,6 +66,43 @@ typedef struct BlockCnt {
 */
 static void statement (LexState *ls);
 static void expr (LexState *ls, expdesc *v);
+
+
+/*
+** {======================================================
+** LuaJ: functions of its syntax (they are in 'ljparser.h')
+** =======================================================
+*/
+
+/* what is known about a list of parameters before reading it */
+typedef struct JParams {
+  int n;  /* number of parameters (there may be less) */
+  lu_byte hasdefault;  /* some parameter has a default value */
+  lu_byte isvararg;  /* it ends with '...' */
+  lu_byte arrow;  /* there is an arrow after it */
+} JParams;
+
+static void jlookparams (LexState *ls, JParams *p);
+static void jparlist (LexState *ls, JParams *p);
+static int jblockend (LexState *ls);
+static TString *jfieldname (LexState *ls);
+static int jisfield (LexState *ls);
+static int jclassword (LexState *ls, expdesc *v);
+static int jsimpleexp (LexState *ls, expdesc *v);
+static void jexprtail (LexState *ls, expdesc *v);
+static void jtextexp (LexState *ls, expdesc *v);
+static void jcompound (LexState *ls, expdesc *var);
+static void jleave (LexState *ls, int how, int line);
+static void jcontlabel (LexState *ls, BlockCnt *loop);
+static void jretstat (LexState *ls);
+static void jforrange (LexState *ls, TString *name, expdesc *e, int base,
+                       int line);
+static void jdestruct (LexState *ls);
+static void jclassstat (LexState *ls, int line, int islocal);
+static int jisprefix (LexState *ls, const char *w);
+static int jstatement (LexState *ls, int line);
+
+/* }====================================================== */
 
 
 static l_noret error_expected (LexState *ls, int token) {
@@ -164,7 +204,7 @@ static void codestring (expdesc *e, TString *s) {
 
 
 static void codename (LexState *ls, expdesc *e) {
-  codestring(e, str_checkname(ls));
+  codestring(e, jfieldname(ls));  /* LuaJ: can be a reserved word */
 }
 
 
@@ -723,6 +763,7 @@ static void enterblock (FuncState *fs, BlockCnt *bl, lu_byte isloop) {
   bl->firstlabel = fs->ls->dyd->label.n;
   bl->firstgoto = fs->ls->dyd->gt.n;
   bl->upval = 0;
+  bl->jcont = 0;  /* LuaJ */
   /* inherit 'insidetbc' from enclosing block */
   bl->insidetbc = (fs->bl != NULL && fs->bl->insidetbc);
   bl->previous = fs->bl;  /* link block in function's block list */
@@ -814,6 +855,8 @@ static void open_func (LexState *ls, FuncState *fs, BlockCnt *bl) {
   fs->ndebugvars = 0;
   fs->nactvar = 0;
   fs->needclose = 0;
+  fs->jtry = NULL;  /* LuaJ */
+  if (jsyntax(ls)) f->flag |= PF_LUAJ;
   fs->firstlocal = ls->dyd->actvar.n;
   fs->firstlabel = ls->dyd->label.n;
   fs->bl = NULL;
@@ -869,6 +912,8 @@ static int block_follow (LexState *ls, int withuntil) {
     case TK_END: case TK_EOS:
       return 1;
     case TK_UNTIL: return withuntil;
+    case TK_NAME:  /* LuaJ: 'case', 'catch'... */
+      return (ls->jblock != 0 && jblockend(ls));
     default: return 0;
   }
 }
@@ -940,12 +985,13 @@ static void recfield (LexState *ls, ConsControl *cc) {
   FuncState *fs = ls->fs;
   lu_byte reg = ls->fs->freereg;
   expdesc tab, key, val;
-  if (ls->t.token == TK_NAME)
+  if (ls->t.token != '[')
     codename(ls, &key);
   else  /* ls->t.token == '[' */
     yindex(ls, &key);
   cc->nh++;
-  checknext(ls, '=');
+  if (!(jsyntax(ls) && testnext(ls, ':')))  /* LuaJ: '{ease: x}' */
+    checknext(ls, '=');
   tab = *cc->t;
   luaK_indexed(fs, &tab, &key);
   expr(ls, &val);
@@ -991,6 +1037,11 @@ static void listfield (LexState *ls, ConsControl *cc) {
 
 static void field (LexState *ls, ConsControl *cc) {
   /* field -> listfield | recfield */
+  if (jsyntax(ls) && ls->t.token != '[') {  /* LuaJ */
+    if (jisfield(ls)) recfield(ls, cc);
+    else listfield(ls, cc);
+    return;
+  }
   switch(ls->t.token) {
     case TK_NAME: {  /* may be 'listfield' or 'recfield' */
       if (luaX_lookahead(ls) != '=')  /* expression? */
@@ -1106,6 +1157,13 @@ static void body (LexState *ls, expdesc *e, int ismethod, int line) {
   /* body ->  '(' parlist ')' block END */
   FuncState new_fs;
   BlockCnt bl;
+  JParams params;  /* LuaJ */
+  lu_byte oldblock = ls->jblock;
+  lu_byte oldtern = ls->jtern;
+  ls->jblock = ls->jtern = 0;
+  params.hasdefault = 0;
+  if (jsyntax(ls) && ls->t.token == '(')
+    jlookparams(ls, &params);
   new_fs.f = addprototype(ls);
   new_fs.f->linedefined = line;
   open_func(ls, &new_fs, &bl);
@@ -1114,13 +1172,18 @@ static void body (LexState *ls, expdesc *e, int ismethod, int line) {
     new_localvarliteral(ls, "self");  /* create 'self' parameter */
     adjustlocalvars(ls, 1);
   }
-  parlist(ls);
+  if (params.hasdefault)
+    jparlist(ls, &params);
+  else
+    parlist(ls);
   checknext(ls, ')');
   statlist(ls);
   new_fs.f->lastlinedefined = ls->linenumber;
   check_match(ls, TK_END, TK_FUNCTION, line);
   codeclosure(ls, e);
   close_func(ls);
+  ls->jblock = oldblock;  /* LuaJ */
+  ls->jtern = oldtern;
 }
 
 
@@ -1162,6 +1225,10 @@ static void funcargs (LexState *ls, expdesc *f) {
     case TK_STRING: {  /* funcargs -> STRING */
       codestring(&args, ls->t.seminfo.ts);
       luaX_next(ls);  /* must use 'seminfo' before 'next' */
+      break;
+    }
+    case TK_TEXT: {  /* LuaJ: text with variables */
+      jtextexp(ls, &args);
       break;
     }
     default: {
@@ -1207,6 +1274,7 @@ static void primaryexp (LexState *ls, expdesc *v) {
       return;
     }
     case TK_NAME: {
+      if (ls->jclass && jclassword(ls, v)) return;  /* LuaJ */
       singlevar(ls, v);
       return;
     }
@@ -1217,13 +1285,24 @@ static void primaryexp (LexState *ls, expdesc *v) {
 }
 
 
-static void suffixedexp (LexState *ls, expdesc *v) {
+/*
+** LuaJ: 'safe' gets the list of jumps of the safe accesses ('a?.b'), that
+** go to the end of the expression when 'a' is nil. (It is NO_JUMP if there
+** are none.) In that case the result stays in register 'e->u.info'.
+*/
+static void suffixedaux (LexState *ls, expdesc *v, int *safe) {
   /* suffixedexp ->
        primaryexp { '.' NAME | '[' exp ']' | ':' NAME funcargs | funcargs } */
   FuncState *fs = ls->fs;
   primaryexp(ls, v);
   for (;;) {
     switch (ls->t.token) {
+      case TK_SAFE: {  /* LuaJ: '?' */
+        luaX_next(ls);
+        luaK_exp2nextreg(fs, v);  /* always the same register */
+        luaK_concat(fs, safe, luaK_jnil(fs, v->u.info, 1));
+        break;
+      }
       case '.': {  /* fieldsel */
         fieldsel(ls, v);
         break;
@@ -1237,13 +1316,15 @@ static void suffixedexp (LexState *ls, expdesc *v) {
       }
       case ':': {  /* ':' NAME funcargs */
         expdesc key;
+        if (ls->jtern && ls->t.seminfo.i) return;  /* LuaJ: 'a ? b : c' */
         luaX_next(ls);
         codename(ls, &key);
         luaK_self(fs, v, &key);
         funcargs(ls, v);
         break;
       }
-      case '(': case TK_STRING: case '{' /*}*/: {  /* funcargs */
+      case '(': case TK_STRING: case '{' /*}*/: case TK_TEXT: {
+        /* funcargs */
         luaK_exp2nextreg(fs, v);
         funcargs(ls, v);
         break;
@@ -1254,9 +1335,20 @@ static void suffixedexp (LexState *ls, expdesc *v) {
 }
 
 
+static void suffixedexp (LexState *ls, expdesc *v) {
+  int safe = NO_JUMP;  /* LuaJ */
+  suffixedaux(ls, v, &safe);
+  if (safe != NO_JUMP) {
+    luaK_exp2nextreg(ls->fs, v);
+    luaK_patchtohere(ls->fs, safe);
+  }
+}
+
+
 static void simpleexp (LexState *ls, expdesc *v) {
   /* simpleexp -> FLT | INT | STRING | NIL | TRUE | FALSE | ... |
                   constructor | FUNCTION body | suffixedexp */
+  if (jsyntax(ls) && jsimpleexp(ls, v)) return;  /* LuaJ */
   switch (ls->t.token) {
     case TK_FLT: {
       init_exp(v, VKFLT, 0);
@@ -1406,6 +1498,7 @@ static BinOpr subexpr (LexState *ls, expdesc *v, int limit) {
 
 static void expr (LexState *ls, expdesc *v) {
   subexpr(ls, v, 0);
+  if (jsyntax(ls)) jexprtail(ls, v);  /* LuaJ: 'a ?? b', 'a ? b : c' */
 }
 
 /* }==================================================================== */
@@ -1553,6 +1646,11 @@ static void breakstat (LexState *ls, int line) {
     if (bl->isloop)  /* found one? */
       goto ok;
   }
+  if (ls->fs->jtry != NULL) {  /* LuaJ: loop may be outside the 'try' */
+    luaX_next(ls);  /* skip break */
+    jleave(ls, 2 /* JBREAK */, line);
+    return;
+  }
   luaX_syntaxerror(ls, "break outside loop");
  ok:
   bl->isloop = 2;  /* signal that block has pending breaks */
@@ -1595,6 +1693,7 @@ static void whilestat (LexState *ls, int line) {
   enterblock(fs, &bl, 1);
   checknext(ls, TK_DO);
   block(ls);
+  jcontlabel(ls, &bl);  /* LuaJ */
   luaK_jumpto(fs, whileinit);
   check_match(ls, TK_END, TK_WHILE, line);
   leaveblock(fs);
@@ -1612,6 +1711,7 @@ static void repeatstat (LexState *ls, int line) {
   enterblock(fs, &bl2, 0);  /* scope block */
   luaX_next(ls);  /* skip REPEAT */
   statlist(ls);
+  jcontlabel(ls, &bl1);  /* LuaJ */
   check_match(ls, TK_UNTIL, TK_REPEAT, line);
   condexit = cond(ls);  /* read condition (inside scope block) */
   if (bl2.upval) {  /* upvalues? */
@@ -1658,8 +1758,11 @@ static void fixforjump (FuncState *fs, int pc, int dest, int back) {
 
 /*
 ** Generate code for a 'for' loop.
+** LuaJ: if 'copy' is not NULL, the variable of the script (with that name)
+** is a copy of the control variable, so that the script can change it.
 */
-static void forbody (LexState *ls, int base, int line, int nvars, int isgen) {
+static void forbody (LexState *ls, int base, int line, int nvars, int isgen,
+                     TString *copy) {
   /* forbody -> DO block */
   static const OpCode forprep[2] = {OP_FORPREP, OP_TFORPREP};
   static const OpCode forloop[2] = {OP_FORLOOP, OP_TFORLOOP};
@@ -1672,8 +1775,15 @@ static void forbody (LexState *ls, int base, int line, int nvars, int isgen) {
   enterblock(fs, &bl, 0);  /* scope for declared variables */
   adjustlocalvars(ls, nvars);
   luaK_reserveregs(fs, nvars);
+  if (copy != NULL) {  /* LuaJ */
+    new_localvar(ls, copy);
+    luaK_codeABC(fs, OP_MOVE, fs->freereg, base + 2 + isgen, 0);
+    adjustlocalvars(ls, 1);
+    luaK_reserveregs(fs, 1);
+  }
   block(ls);
   leaveblock(fs);  /* end of scope for declared variables */
+  jcontlabel(ls, fs->bl);  /* LuaJ */
   fixforjump(fs, prep, luaK_getlabel(fs), 0);
   if (isgen) {  /* generic for? */
     luaK_codeABC(fs, OP_TFORCALL, base, 0, nvars);
@@ -1689,6 +1799,11 @@ static void fornum (LexState *ls, TString *varname, int line) {
   /* fornum -> NAME = exp,exp[,exp] forbody */
   FuncState *fs = ls->fs;
   int base = fs->freereg;
+  TString *copy = NULL;  /* LuaJ */
+  if (jcompat(ls)) {
+    copy = varname;
+    varname = luaX_newstring(ls, "(for state)", 11);
+  }
   new_localvarliteral(ls, "(for state)");
   new_localvarliteral(ls, "(for state)");
   new_varkind(ls, varname, RDKCONST);  /* control variable */
@@ -1703,7 +1818,7 @@ static void fornum (LexState *ls, TString *varname, int line) {
     luaK_reserveregs(fs, 1);
   }
   adjustlocalvars(ls, 2);  /* start scope for internal variables */
-  forbody(ls, base, line, 1, 0);
+  forbody(ls, base, line, 1, 0, copy);
 }
 
 
@@ -1714,6 +1829,12 @@ static void forlist (LexState *ls, TString *indexname) {
   int nvars = 4;  /* function, state, closing, control */
   int line;
   int base = fs->freereg;
+  int nexps;
+  TString *copy = NULL;  /* LuaJ */
+  if (jcompat(ls)) {
+    copy = indexname;
+    indexname = luaX_newstring(ls, "(for state)", 11);
+  }
   /* create internal variables */
   new_localvarliteral(ls, "(for state)");  /* iterator function */
   new_localvarliteral(ls, "(for state)");  /* state */
@@ -1726,11 +1847,26 @@ static void forlist (LexState *ls, TString *indexname) {
   }
   checknext(ls, TK_IN);
   line = ls->linenumber;
-  adjust_assign(ls, 4, explist(ls, &e), &e);
+  if (jsyntax(ls) && nvars == 4) {  /* LuaJ: can be 'for i in 0...10' */
+    expr(ls, &e);
+    if (ls->t.token == TK_DOTS) {
+      ls->dyd->actvar.n -= 4;  /* does not use the variables above */
+      jforrange(ls, copy, &e, base, line);
+      return;
+    }
+    nexps = 1;
+    if (testnext(ls, ',')) {
+      luaK_exp2nextreg(fs, &e);
+      nexps += explist(ls, &e);
+    }
+  }
+  else
+    nexps = explist(ls, &e);
+  adjust_assign(ls, 4, nexps, &e);
   adjustlocalvars(ls, 3);  /* start scope for internal variables */
   marktobeclosed(fs);  /* last internal var. must be closed */
   luaK_checkstack(fs, 2);  /* extra space to call iterator */
-  forbody(ls, base, line, nvars - 3, 1);
+  forbody(ls, base, line, nvars - 3, 1, copy);
 }
 
 
@@ -1827,8 +1963,13 @@ static void localstat (LexState *ls) {
   int nvars = 0;
   int nexps;
   expdesc e;
+  lu_byte defkind;
+  if (jsyntax(ls) && (ls->t.token == '{' /*}*/ || ls->t.token == '[')) {
+    jdestruct(ls);  /* LuaJ: 'local {a, b} = t' */
+    return;
+  }
   /* get prefixed attribute (if any); default is regular local variable */
-  lu_byte defkind = getvarattribute(ls, VDKREG);
+  defkind = getvarattribute(ls, VDKREG);
   do {  /* for each variable */
     TString *vname = str_checkname(ls);  /* get its name */
     lu_byte kind = getvarattribute(ls, defkind);  /* postfixed attribute */
@@ -1999,21 +2140,30 @@ static void funcstat (LexState *ls, int line) {
 }
 
 
+#include "ljparser.h"  /* LuaJ: its syntax */
+
+
 static void exprstat (LexState *ls) {
   /* stat -> func | assignment */
   FuncState *fs = ls->fs;
   struct LHS_assign v;
-  suffixedexp(ls, &v.v);
-  if (ls->t.token == '=' || ls->t.token == ',') { /* stat -> assignment ? */
+  int safe = NO_JUMP;  /* LuaJ: 'a?.b = 1' does nothing if 'a' is nil */
+  suffixedaux(ls, &v.v, &safe);
+  if (ls->t.token == '=' || (ls->t.token == ',' && safe == NO_JUMP)) {
+    /* stat -> assignment */
     v.prev = NULL;
     restassign(ls, &v, 1);
   }
+  else if (ls->t.token == TK_OPASSIGN || ls->t.token == TK_INC)
+    jcompound(ls, &v.v);  /* LuaJ */
   else {  /* stat -> func */
     Instruction *inst;
     check_condition(ls, v.v.k == VCALL, "syntax error");
     inst = &getinstruction(fs, &v.v);
     SETARG_C(*inst, 1);  /* call statement uses no results */
   }
+  if (safe != NO_JUMP)
+    luaK_patchtohere(fs, safe);
 }
 
 
@@ -2023,6 +2173,10 @@ static void retstat (LexState *ls) {
   expdesc e;
   int nret;  /* number of values being returned */
   int first = luaY_nvarstack(fs);  /* first slot to be returned */
+  if (fs->jtry != NULL) {  /* LuaJ: inside a 'try' */
+    jretstat(ls);
+    return;
+  }
   if (block_follow(ls, 1) || ls->t.token == ';')
     nret = 0;  /* return no values */
   else {
@@ -2087,6 +2241,8 @@ static void statement (LexState *ls) {
       luaX_next(ls);  /* skip LOCAL */
       if (testnext(ls, TK_FUNCTION))  /* local function? */
         localfunc(ls);
+      else if (jexpanded(ls) && jisprefix(ls, "class"))  /* LuaJ */
+        jclassstat(ls, line, 1);
       else
         localstat(ls);
       break;
@@ -2114,8 +2270,9 @@ static void statement (LexState *ls) {
       gotostat(ls, line);
       break;
     }
-#if LUA_COMPAT_GLOBAL
     case TK_NAME: {
+      if (jsyntax(ls) && jstatement(ls, line)) break;  /* LuaJ */
+#if LUA_COMPAT_GLOBAL
       /* compatibility code to parse global keyword when "global"
          is not reserved */
       if (ls->t.seminfo.ts == ls->glbn) {  /* current = "global"? */
@@ -2127,8 +2284,8 @@ static void statement (LexState *ls) {
           break;
         }
       }  /* else... */
-    }
 #endif
+    }
     /* FALLTHROUGH */
     default: {  /* stat -> func | assignment */
       exprstat(ls);
@@ -2169,7 +2326,8 @@ static void mainfunc (LexState *ls, FuncState *fs) {
 
 
 LClosure *luaY_parser (lua_State *L, ZIO *z, Table *anchor, Mbuffer *buff,
-                       Dyndata *dyd, const char *name, int firstchar) {
+                       Dyndata *dyd, const char *name, int firstchar,
+                       int dialect) {
   LexState lexstate;
   FuncState funcstate;
   LClosure *cl;
@@ -2182,6 +2340,8 @@ LClosure *luaY_parser (lua_State *L, ZIO *z, Table *anchor, Mbuffer *buff,
   luaC_objbarrier(L, funcstate.f, funcstate.f->source);
   lexstate.buff = buff;
   lexstate.dyd = dyd;
+  lexstate.dialect = cast_byte(dialect);  /* LuaJ */
+  lexstate.jlib = (dialect & LUAJ_SYNTAX) ? luaJ_lib(L) : NULL;
   dyd->actvar.n = dyd->gt.n = dyd->label.n = 0;
   luaX_setinput(L, &lexstate, z, funcstate.f->source, firstchar);
   mainfunc(&lexstate, &funcstate);

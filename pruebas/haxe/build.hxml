@@ -1,0 +1,9 @@
+# Prueba la librería de Haxe con la VM de verdad:
+#   haxe build.hxml && ./out/PruebaHaxe
+-cp ../../src
+-cp .
+-main PruebaHaxe
+-cpp out
+-D HXCPP_CHECK_POINTER
+-D HXCPP_STACK_LINE
+-D HXCPP_STACK_TRACE

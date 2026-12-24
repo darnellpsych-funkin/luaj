@@ -15,6 +15,7 @@
 
 #include "lua.h"
 
+#include "ljvm.h"
 #include "lapi.h"
 #include "lgc.h"
 #include "lobject.h"
@@ -185,6 +186,11 @@ static void dumpConstants (DumpState *D, const Proto *f) {
   for (i = 0; i < n; i++) {
     const TValue *o = &f->k[i];
     int tt = ttypetag(o);
+    if (ttisfunction(o)) {  /* LuaJ: function of its library? */
+      dumpByte(D, LUA_VLCL);
+      dumpInt(D, luaJ_libindex(D->L, o));
+      continue;
+    }
     dumpByte(D, tt);
     switch (tt) {
       case LUA_VNUMFLT:
