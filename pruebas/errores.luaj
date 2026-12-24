@@ -82,6 +82,7 @@ mal("class A end", "algo está mal escrito", "tj")
 mal("for i in 0...5 do end", "ese número está mal escrito", "tl")
 
 falla("noexiste()", "s:1: la función 'noexiste' no existe")
+falla("local t = {} function t:f() self.x = 1 end t.f()", "(la función se llama con ':', como objeto:funcion())")
 falla("local a = {} a.b.c = 1", "s:1: no se puede leer ni cambiar un campo del campo 'b', porque es nil")
 falla("noexiste.x = 1", "no se puede leer ni cambiar un campo de 'noexiste', porque no existe (es nil)")
 falla("local a = {} a:met()", "el método 'met' no existe en ese objeto")
