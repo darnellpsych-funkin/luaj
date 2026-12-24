@@ -134,6 +134,12 @@ do
 		if not f then error(e, 0) end
 		return f()
 	end
+
+	-- como en los otros lenguajes: corre otro archivo en este mismo script
+	function importScript(name)
+		dofile(name)
+		return true
+	end
 end
 
 

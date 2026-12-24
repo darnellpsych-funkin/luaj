@@ -105,6 +105,10 @@ static const char *jskipunit (const char *s, const char *e) {
 }
 
 
+/* parte de un nombre: una letra (de cualquier idioma), un numero o '_' */
+#define jisnamechar(c)	(lislalnum(cast_uchar(c)) || cast_uchar(c) >= 0x80)
+
+
 /*
 ** Los 3 caracteres que siguen al token actual sin contar los espacios
 ** ('\0' si no hay). Sin 'lines' solo mira en la misma linea.
@@ -163,7 +167,7 @@ static int jisprefix (LexState *ls, const char *w) {
   char c[3];
   if (!jisword(ls, w)) return 0;
   jahead(ls, c, 0);
-  return (c[0] != '\0' && lislalpha(cast_uchar(c[0])));
+  return (jisnamechar(c[0]) && !lisdigit(cast_uchar(c[0])));
 }
 
 
@@ -224,7 +228,7 @@ static void jlookparams (LexState *ls, JParams *p) {
   last = jskipblank(last, e, 1);
   if (s - last >= 3 && last[0] == '.' && last[1] == '.' && last[2] == '.') {
     const char *name = last = jskipblank(last + 3, e, 1);
-    while (last < s && lislalnum(cast_uchar(*last))) last++;
+    while (last < s && jisnamechar(*last)) last++;
     if (!(last - name == 3 && memcmp(name, "end", 3) == 0) &&
         jskipblank(last, e, 1) == s)
       p->isvararg = 1;

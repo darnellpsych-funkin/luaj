@@ -4,3 +4,4 @@
 -cp .
 -main PruebaHaxe
 -js prueba.js
+-D js-es=6

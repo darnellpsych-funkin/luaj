@@ -35,14 +35,15 @@ class PruebaHaxe
 		}
 	}
 
-	static function script(code:String, name:String = 'prueba.luajx'):LuaJ
+	static function script(code:String, name:String = 'prueba.luajx', run:Bool = true):LuaJ
 	{
 		errores = [];
 		textos = [];
 		var s:LuaJ = new LuaJ(name, code);
 		s.contexts.push(() -> Juego.instance);
 		s.shortcuts.set('bf', 'boyfriend');
-		s.execute();
+		if (run)
+			s.execute();
 		return s;
 	}
 
@@ -433,6 +434,42 @@ function n() local t = {} t.x.y = 1 end");
 		igual(s.get('nombreClase'), 'Sprite', 'nombre de la clase');
 		s.destroy();
 
+		// una clase que extiende a otra no se confunde con ella, y los nombres pueden tener acentos
+		s = script("local a = Sprite(1, 2) local señal = Texto(3, 4) x = a.x + señal.x y = `{señal} {Texto}`", 'a.luaj');
+		igual(s.get('x'), 4, 'clase y subclase'); igual(s.get('y'), 'Texto Texto', 'subclase');
+		s.destroy();
+
+		// los modcharts de .luajxx
+		var flechas:Chart = null;
+		var listo:Chart = new Chart();
+		LuaJ.modchart = _ -> flechas;
+		LuaJ.easeOf = nombre -> nombre == 'quadOut' ? listo.facil : null;
+		LuaJ.chartReader = (_, archivo, dificultad) -> {bpm: 150, notes: [{time: 100, lane: 2}, {time: 200, lane: 3}], archivo: archivo};
+		s = script("
+ease {8, 4, 'outQuad', 1, 'drunk', 0.5, 'tipsyX', player = 1}
+func {10, () -> do dijo = 'hola' end}
+set {1, 1, 'drnk'}
+agregado = add('spr')
+local c = chart('x.osu') bpm = c.bpm n = #c.notes carril = c.notes[2].lane archivo = c.archivo
+", 'a.luajxx', false);
+		s.contexts.push(() -> listo);
+		s.execute();
+		igual(listo.pedidos.length, 0, 'antes de tener flechas');
+		igual(s.get('agregado'), 'juego spr', 'la función del juego');
+		igual(s.get('bpm'), 150, 'chart()'); igual(s.get('n'), 2, 'chart().notes'); igual(s.get('carril'), 3, 'nota'); igual(s.get('archivo'), 'x.osu', 'archivo');
+		flechas = listo;
+		s.call('onCreatePost');
+		igual(listo.pedidos.join('|'), 'mod drunk|ease drunk 8 4 1 true 1 -1|mod tipsy|ease tipsyX 8 4 0.5 true 1 -1|callback 10', 'modchart');
+		igual(errores.length, 1, 'modificador que no existe');
+		tiene(errores[0], "a.luajxx:4: no existe el modificador 'drnk' (¿quisiste decir 'drunk'?)", 'su error');
+		listo.guardada(null);
+		igual(s.get('dijo'), 'hola', 'func');
+		s.runCode("reset {20} antes = mod('drunk') mod('drunk', 0.25)");
+		igual(listo.pedidos.slice(5).join('|').indexOf('set drunk 20 0 -1 -1') >= 0, true, 'reset');
+		igual(listo.pedidos.pop(), 'percent drunk 0.25 -1 -1', 'mod()');
+		s.destroy();
+		LuaJ.modchart = null;
+
 		// dialectos
 		igual(LuaJ.isLuaJ('a/B.LUAJX'), true, 'isLuaJ'); igual(LuaJ.isLuaJ('a.lua'), false, 'isLuaJ lua');
 		s = script("x = 1 x += 1", 'a.lua');
@@ -545,6 +582,50 @@ class Sprite
 
 	public function toString():String
 		return 'Sprite($nombre)';
+}
+
+@:keep
+class Texto extends Sprite
+{
+	override public function toString():String
+		return 'Texto';
+}
+
+/** Como el Manager de FunkinModchart. */
+@:keep
+class Chart
+{
+	public var pedidos:Array<String> = [];
+	public var guardada:Dynamic->Void;
+
+	public function new() {}
+
+	public function facil(t:Float):Float
+		return t;
+
+	public function add(spr:String):String
+		return 'juego $spr';
+
+	public function addModifier(name:String, ?field:Int = -1):Void
+		pedidos.push('mod $name');
+
+	public function ease(name:String, beat:Float, length:Float, value:Float = 1, easeFunc:Float->Float, player:Int = -1, field:Int = -1):Void
+		pedidos.push('ease $name $beat $length $value ${easeFunc(2) == 2} $player $field');
+
+	public function set(name:String, beat:Float, value:Float, player:Int = -1, field:Int = -1):Void
+		pedidos.push('set $name $beat $value $player $field');
+
+	public function setPercent(name:String, value:Float, player:Int = -1, field:Int = -1):Void
+		pedidos.push('percent $name $value $player $field');
+
+	public function getPercent(name:String, player:Int = 0, field:Int = 0):Float
+		return 0;
+
+	public function callback(beat:Float, fn:Dynamic->Void, field:Int = -1):Void
+	{
+		guardada = fn;
+		pedidos.push('callback $beat');
+	}
 }
 
 @:keep

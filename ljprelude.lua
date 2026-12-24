@@ -811,6 +811,9 @@ do
 	local function attempt(verb, t, kind, name)
 		local text = verbs[verb]
 		if not text then return nil end
+		if kind == "for iterator" then
+			return "no se puede recorrer eso con 'for', porque es " .. typename(t)
+		end
 		if not kind then return format(text, typename(t)) end
 		if t == "nil" then
 			if verb == "call" and kind == "method" then
@@ -898,6 +901,19 @@ do
 		{"^property '(.-)' is read%-only$", "la propiedad '%s' no se puede cambiar (no tiene 'set')"},
 		{"^script timeout$", "el script tardó demasiado (¿hay un bucle que no termina?)"},
 
+		-- los modcharts de los .luajxx (haxe/modchart.luajx)
+		{"^modifier '(.-)' not found %(did you mean '(.-)'%?%)$", "no existe el modificador '%s' (¿quisiste decir '%s'?)"},
+		{"^modifier '(.-)' not found$", "no existe el modificador '%s'"},
+		{"^modifier name expected, got (.+)$", "falta el nombre de un modificador"},
+		{"^(.-) expected in value (%d+), got (.+)$", function(what, n, t)
+			what = what == "beat" and "el beat" or what == "beats" and "la cantidad de beats" or "un número"
+			return format("el valor número %s tenía que ser %s y es %s", n, what, typename(t))
+		end},
+		{"^function expected, got (.+)$", function(t)
+			return "tenía que ir una función (es " .. typename(t) .. ")"
+		end},
+		{"^no strums yet", "todavía no hay flechas (usa playfield() en onCreatePost)"},
+
 		-- errores al compilar
 		{"^attempt to assign to const variable '(.-)'$", "'%s' es una constante, no se puede cambiar"},
 		{"^variable '(.-)' not declared$", "la variable '%s' no está declarada"},
@@ -959,10 +975,29 @@ do
 		["<eof>"] = "del final del archivo", ["<name>"] = "de un nombre",
 	}
 
+	-- signos que se copian de un chat o de un documento
+	local function copied(near)
+		for _, c in ipairs{"“", "”", "„", "‘", "’", "«", "»", "´"} do
+			if near:find(c, 1, true) then
+				return " (las comillas tienen que ser \" o ')"
+			end
+		end
+		if near:find("–", 1, true) or near:find("—", 1, true) then
+			return " (para restar se usa -)"
+		end
+		return ""
+	end
+
 	-- Traduce un mensaje (con el archivo y la línea adelante, si los tiene).
-	-- Devuelve el mismo si no lo conoce.
+	-- Devuelve el mismo si no lo conoce. En inglés solo agrega el nombre que
+	-- se quiso escribir.
 	function LuaJ.translate(msg)
-		if type(msg) ~= "string" or LuaJ.language ~= "es" then return msg end
+		if type(msg) ~= "string" then return msg end
+		if LuaJ.language ~= "es" then
+			local name = match(msg, "attempt to call a nil value %(global '(.-)'%)$")
+			local other = name and similar(name)
+			return other and format("%s (did you mean '%s'?)", msg, other) or msg
+		end
 		local place, text = match(msg, "^(.-:%d+: )(.*)$")
 		if not place then place, text = "", msg end
 		local body, near = match(text, "^(.-) near (.+)$")
@@ -973,7 +1008,7 @@ do
 			if near == "'='" and (body == "'then' expected" or body == "'do' expected") then
 				return place .. t .. " (para comparar se usa '==')"
 			end
-			return place .. t .. ", cerca " .. (tokens[token or ""] or "de " .. near)
+			return place .. t .. ", cerca " .. (tokens[token or ""] or "de " .. near) .. copied(near)
 		end
 		local t = translate(text, rules)
 		return t and place .. t or msg

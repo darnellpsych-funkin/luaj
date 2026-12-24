@@ -259,6 +259,58 @@ static int jpeek (LexState *ls) {
 
 
 /*
+** Names can have letters of other alphabets ('tamaño'), as in LuaJIT. What
+** is the UTF-8 character that starts here, when it is not from ASCII?
+*/
+#define JLETTER		0	/* anything that can be in a name */
+#define JSPACE		1	/* a space, or something that cannot be seen */
+#define JSYMBOL		2	/* quotes, dashes... copied from another program */
+
+static int jutf8class (LexState *ls) {
+  int c = ls->current;
+  size_t n = ls->z->n;
+  int c1 = (n >= 1) ? cast_uchar(ls->z->p[0]) : 0;
+  int c2 = (n >= 2) ? cast_uchar(ls->z->p[1]) : 0;
+  if (c < 0xC2)  /* not UTF-8 (a file with another encoding) */
+    return (c == 0xA0) ? JSPACE : (c < 0xC0) ? JSYMBOL : JLETTER;
+  if (c == 0xC2) {  /* U+0080 to U+00BF */
+    if (c1 == 0xA0 || c1 == 0xAD) return JSPACE;
+    return (c1 == 0xAA || c1 == 0xB5 || c1 == 0xBA) ? JLETTER : JSYMBOL;
+  }
+  if (c == 0xC3)  /* the signs of multiplication and division */
+    return (c1 == 0x97 || c1 == 0xB7) ? JSYMBOL : JLETTER;
+  if (c == 0xE2 && c1 >= 0x80 && c1 < 0xB0) {  /* U+2000 to U+2BFF */
+    if (c1 == 0x80 && (c2 <= 0x8F || (0xA8 <= c2 && c2 <= 0xAF)))
+      return JSPACE;
+    return (c1 == 0x81 && (c2 == 0x9F || c2 == 0xA0)) ? JSPACE : JSYMBOL;
+  }
+  if (c == 0xE3 && c1 == 0x80 && c2 <= 0x83)  /* U+3000 to U+3003 */
+    return (c2 == 0x80) ? JSPACE : JSYMBOL;
+  if (c == 0xEF && c1 == 0xBB && c2 == 0xBF) return JSPACE;  /* BOM */
+  return JLETTER;
+}
+
+
+/*
+** Is the current character a letter that is not from ASCII?
+*/
+#define jisletter(ls) \
+	(ls->current >= 0x80 && ls->dialect != 0 && jutf8class(ls) == JLETTER)
+
+
+/*
+** Reads a character (maybe with several bytes) into the buffer.
+*/
+static void jsavechar (LexState *ls) {
+  int c = ls->current;
+  int more = (c < 0xC2) ? 0 : (c < 0xE0) ? 1 : (c < 0xF0) ? 2 : 3;
+  save_and_next(ls);
+  while (more-- > 0 && 0x80 <= ls->current && ls->current < 0xC0)
+    save_and_next(ls);
+}
+
+
+/*
 ** Name of a reserved word (to use it as the name of a field, 'x.end').
 ** NULL if the token is not a reserved word.
 */
@@ -296,7 +348,7 @@ static int jquestion (LexState *ls, SemInfo *seminfo, int spaces) {
     }
     case '.': {  /* '?.5' is not an access */
       int c = jpeek(ls);
-      return (c != EOZ && lislalpha(c)) ? TK_SAFE : '?';
+      return (c != EOZ && (lislalpha(c) || c >= 0x80)) ? TK_SAFE : '?';
     }
     case ':': return TK_SAFE;
     case '[': case '(': return spaces ? '?' : TK_SAFE;
@@ -789,11 +841,11 @@ static int llex (LexState *ls, SemInfo *seminfo) {
         return '`';
       }
       default: {
-        if (lislalpha(ls->current)) {  /* identifier or reserved word? */
-          TString *ts;
+        if (lislalpha(ls->current) || jisletter(ls)) {
+          TString *ts;  /* identifier or reserved word? */
           do {
-            save_and_next(ls);
-          } while (lislalnum(ls->current));
+            jsavechar(ls);  /* LuaJ */
+          } while (lislalnum(ls->current) || jisletter(ls));
           /* find or create string */
           ts = luaS_newlstr(ls->L, luaZ_buffer(ls->buff),
                                    luaZ_bufflen(ls->buff));
@@ -803,6 +855,15 @@ static int llex (LexState *ls, SemInfo *seminfo) {
             seminfo->ts = anchorstr(ls, ts);
             return TK_NAME;
           }
+        }
+        else if (ls->current >= 0x80 && ls->dialect != 0) {  /* LuaJ */
+          int what = jutf8class(ls);
+          jsavechar(ls);
+          if (what == JSYMBOL)
+            lexerror(ls, "unexpected symbol", TK_NAME);
+          luaZ_resetbuffer(ls->buff);
+          spaces = 1;
+          break;
         }
         else {  /* single-char tokens ('+', '*', '%', '{', '}', ...) */
           int c = ls->current;

@@ -16,6 +16,7 @@
 #include "lua.h"
 #include "luaj.h"
 
+#include "lapi.h"
 #include "ldebug.h"
 #include "ldo.h"
 #include "lfunc.h"

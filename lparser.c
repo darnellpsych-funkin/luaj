@@ -1963,12 +1963,13 @@ static void localstat (LexState *ls) {
   int nvars = 0;
   int nexps;
   expdesc e;
+  lu_byte defkind;
   if (jsyntax(ls) && (ls->t.token == '{' /*}*/ || ls->t.token == '[')) {
     jdestruct(ls);  /* LuaJ: 'local {a, b} = t' */
     return;
   }
   /* get prefixed attribute (if any); default is regular local variable */
-  lu_byte defkind = getvarattribute(ls, VDKREG);
+  defkind = getvarattribute(ls, VDKREG);
   do {  /* for each variable */
     TString *vname = str_checkname(ls);  /* get its name */
     lu_byte kind = getvarattribute(ls, defkind);  /* postfixed attribute */

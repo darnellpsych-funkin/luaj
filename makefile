@@ -97,10 +97,10 @@ LIBS = -lm
 CORE_T=	liblua.a
 CORE_O=	lapi.o lcode.o lctype.o ldebug.o ldo.o ldump.o lfunc.o lgc.o llex.o \
 	lmem.o lobject.o lopcodes.o lparser.o lstate.o lstring.o ltable.o \
-	ltm.o lundump.o lvm.o lzio.o ltests.o
+	ltm.o lundump.o lvm.o lzio.o ljvm.o ltests.o
 AUX_O=	lauxlib.o
 LIB_O=	lbaselib.o ldblib.o liolib.o lmathlib.o loslib.o ltablib.o lstrlib.o \
-	lutf8lib.o loadlib.o lcorolib.o linit.o
+	lutf8lib.o loadlib.o lcorolib.o linit.o ljlib.o
 
 LUA_T=	lua
 LUA_O=	lua.o
@@ -125,8 +125,12 @@ $(LUA_T): $(LUA_O) $(CORE_T)
 	$(CC) -o $@ $(MYLDFLAGS) $(LUA_O) $(CORE_T) $(LIBS) $(MYLIBS) $(DL)
 
 
+# LuaJ: el programa de consola, todo en un solo archivo
+luaj: onelua.c $(wildcard l*.c l*.h)
+	$(CC) $(CFLAGS) -DMAKE_LUAJ -o $@ $(MYLDFLAGS) onelua.c $(LIBS) $(MYLIBS)
+
 clean:
-	$(RM) $(ALL_T) $(ALL_O)
+	$(RM) $(ALL_T) $(ALL_O) luaj
 
 depend:
 	@$(CC) $(CFLAGS) -MM *.c

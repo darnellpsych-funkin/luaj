@@ -387,6 +387,28 @@ do
 	igual(6 / 2, 3)
 end
 
+-- nombres con acentos y ñ ----------------------------------------------------
+do
+	local año, tamaño = 2026, {ñandú = 5}
+	igual(año, 2026)
+	igual(tamaño.ñandú, 5)
+	igual(tamaño?.ñandú, 5)
+	tamaño.canción = "x"
+	igual(tamaño["canción"], "x")
+	igual(`{año} {tamaño.ñandú}`, "2026 5")
+	local doble = ángulo -> ángulo * 2
+	igual(doble(4), 8)
+	local suma = (número = 1, índice) -> número + índice
+	igual(suma(nil, 4), 5)
+	local todos = (...números) -> #números
+	igual(todos(1, 2, 3), 3)
+	igual(({tamaño: 3}).tamaño, 3)
+	名前 = 7
+	igual(名前, 7)
+	local b = 1​
+	igual(b, 1)
+end
+
 -- como Lua 5.1 ---------------------------------------------------------------
 do
 	igual(tostring(10 / 2), "5")

@@ -1,9 +1,9 @@
 package luaj;
 
+import haxe.macro.Expr;
 #if macro
 import haxe.io.Path;
 import haxe.macro.Context;
-import haxe.macro.Expr;
 #end
 
 /**
@@ -17,12 +17,25 @@ class LuaJBuild
 	#if macro
 	public static function inject():Array<Field>
 	{
-		var file:String = Context.resolvePath('luaj/LuaJBuild.hx');
-		var dir:String = Path.directory(sys.FileSystem.fullPath(file)); // .../src/luaj
-		dir = Path.addTrailingSlash(Path.normalize(Path.join([dir, '..', '..'])));
+		var dir:String = Path.addTrailingSlash(root());
 		var xml:String = "<set name=\"LUAJ_PATH\" value=\"" + dir + "\" />\n<include name=\"$" + "{LUAJ_PATH}luaj.xml\" />";
 		Context.getLocalClass().get().meta.add(':buildXml', [macro $v{xml}], Context.currentPos());
 		return null;
 	}
+
+	/** La carpeta de LuaJ. */
+	static function root():String
+	{
+		var folder:String = Path.directory(sys.FileSystem.fullPath(Context.resolvePath('luaj/LuaJBuild.hx')));
+		return Path.normalize(Path.join([folder, '..', '..']));
+	}
 	#end
+
+	/** El texto de un archivo de LuaJ, que queda adentro del programa. */
+	public static macro function text(file:String):ExprOf<String>
+	{
+		var path:String = Path.join([root(), file]);
+		Context.registerModuleDependency(Context.getLocalModule(), path);
+		return macro $v{sys.io.File.getContent(path)};
+	}
 }

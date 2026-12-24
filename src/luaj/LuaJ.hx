@@ -2,7 +2,6 @@ package luaj;
 
 import haxe.Constraints.IMap;
 import haxe.ds.IntMap;
-import haxe.ds.ObjectMap;
 import luaj.LuaJNative.LuaJState;
 
 using StringTools;
@@ -94,6 +93,15 @@ class LuaJ
 		return cls != null ? Type.getInstanceFields(cls) : Reflect.fields(obj);
 	};
 
+	/** Para los modcharts de los `.luajxx`: el Manager de FunkinModchart, o `null` si todavía no hay flechas. */
+	public static var modchart:(script:LuaJ) -> Dynamic = null;
+
+	/** Una función de ease por su nombre (`quadOut`), para los modcharts. */
+	public static var easeOf:(name:String) -> Dynamic = null;
+
+	/** Lo que devuelve `chart(archivo, dificultad)` en los `.luajxx`; sin archivo es el chart de la canción. */
+	public static var chartReader:(script:LuaJ, path:String, difficulty:String) -> Dynamic = null;
+
 	/** Idioma de los mensajes de error: `'es'` o `'en'`. */
 	public static var language:String = 'es';
 
@@ -131,16 +139,16 @@ class LuaJ
 	var depth:Int = 0;
 
 	var objects:IntMap<Dynamic> = new IntMap();
-	var objectIds:ObjectMap<Dynamic, Int> = new ObjectMap();
+	var objectIds:LuaJMap<Int> = new LuaJMap();
 	var owners:IntMap<Dynamic> = new IntMap(); // función que salió de un campo -> su objeto
 	var nextObjectId:Int = 0;
 	var newObjects:Int = 0;
 	var luaValues:IntMap<Dynamic> = new IntMap(); // referencia -> función o LuaJTable
-	var luaRefs:ObjectMap<Dynamic, Int> = new ObjectMap();
-	var constructors:ObjectMap<Dynamic, Dynamic> = new ObjectMap();
+	var luaRefs:LuaJMap<Int> = new LuaJMap();
+	var constructors:LuaJMap<Dynamic> = new LuaJMap();
 	var shadowed:Map<String, Bool> = new Map();
 	var handlers:Map<String, Bool> = new Map(); // eventos que tienen funciones de on()
-	var tableFunctions:ObjectMap<Dynamic, Bool> = new ObjectMap();
+	var tableFunctions:LuaJMap<Bool> = new LuaJMap();
 
 	/** Las listas, los mapas y los objetos anónimos pasan como tablas. */
 	var tables:Bool = false;
@@ -187,6 +195,8 @@ class LuaJ
 		scripts.set(scriptId, this);
 		LuaJNative.timeout(state, timeout);
 		openPrelude();
+		if (origin != null && origin.toLowerCase().endsWith('.luajxx'))
+			openModchart();
 	}
 
 	/** El archivo es de LuaJ? (`.luaj`, `.luajx`...; `.lua` no cuenta) */
@@ -240,6 +250,21 @@ class LuaJ
 		LuaJNative.setTop(L, 0);
 		if (language != 'es')
 			setLanguage(language);
+	}
+
+	/** Lo de los `.luajxx` (haxe/modchart.luajx). */
+	function openModchart():Void
+	{
+		var L:LuaJState = state;
+		LuaJNative.checkStack(L, 8);
+		if (LuaJNative.load(L, '=modchart', LuaJBuild.text('haxe/modchart.luajx'), 'tx') != 0)
+			throw 'LuaJ: ' + popError(L, 0);
+		push(L, () -> modchart == null ? null : modchart(this));
+		push(L, (name:String) -> easeOf == null ? null : easeOf(name));
+		push(L, tableFunction((?path:String, ?difficulty:String) -> chartReader == null ? null : chartReader(this, path, difficulty)));
+		if (LuaJNative.pcall(L, 3, 0) != 0)
+			throw 'LuaJ: ' + popError(L, 0);
+		LuaJNative.setTop(L, 0);
 	}
 
 	function setLanguage(value:String):Void
@@ -416,6 +441,13 @@ class LuaJ
 	 */
 	function findGlobal(name:String):Dynamic
 	{
+		var value:Dynamic = contextValue(name);
+		return value != null ? value : classValue(name);
+	}
+
+	/** Un campo de alguno de los `contexts` (`bf`, `health`...). */
+	function contextValue(name:String):Dynamic
+	{
 		var field:String = shortcuts.exists(name) ? shortcuts.get(name) : name;
 		for (context in contexts)
 		{
@@ -423,13 +455,14 @@ class LuaJ
 			if (obj != null && hasContextField(obj, field))
 				return bound(obj, readField(obj, field));
 		}
-		if (isClassName(name))
-		{
-			var cls:Dynamic = importer(name);
-			if (cls != null)
-				return fixed(cls);
-		}
 		return null;
+	}
+
+	/** Una clase por su nombre (`FlxSprite`). */
+	function classValue(name:String):Dynamic
+	{
+		var cls:Dynamic = isClassName(name) ? importer(name) : null;
+		return cls != null ? fixed(cls) : null;
 	}
 
 	/** En JavaScript un método que se guarda pierde su objeto. */
@@ -603,7 +636,7 @@ class LuaJ
 	/** Un mensaje de la VM en el idioma elegido. */
 	public function translate(message:String):String
 	{
-		if (closed || translateRef < 0 || language != 'es')
+		if (closed || translateRef < 0)
 			return message;
 		var L:LuaJState = current;
 		var top:Int = LuaJNative.getTop(L);
@@ -639,12 +672,12 @@ class LuaJ
 		LuaJNative.close(state);
 		scripts.remove(scriptId);
 		objects = new IntMap();
-		objectIds = new ObjectMap();
+		objectIds = new LuaJMap();
 		owners = new IntMap();
 		luaValues = new IntMap();
-		luaRefs = new ObjectMap();
-		constructors = new ObjectMap();
-		tableFunctions = new ObjectMap();
+		luaRefs = new LuaJMap();
+		constructors = new LuaJMap();
+		tableFunctions = new LuaJMap();
 		handlers = new Map();
 		contexts = [];
 	}

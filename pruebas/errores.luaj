@@ -100,7 +100,11 @@ falla("math.floor()", "el valor número 1 de floor() está mal: tenía que ser u
 falla("('x'):rep()", "el valor número 1 de rep() está mal")
 falla("for i = 1, 'x' do end", "el segundo valor del 'for' tiene que ser un número (es un texto)")
 falla("for i = 1, 5, 0 do end", "el tercer valor del 'for' no puede ser 0")
-falla("for k, v in nil do end", "la función 'for iterator' no existe")
+falla("for k, v in nil do end", "no se puede recorrer eso con 'for', porque es nil")
+mal("print(“hola”)", "las comillas tienen que ser")
+mal("x = 5 – 2", "para restar se usa -")
+falla("ñu.x = 5", "'ñu', porque no existe (es nil)")
+falla("local añoo = 1 mostrarAño()", "la función 'mostrarAño' no existe")
 falla("for k, v in pairs(nil) do end", "no se puede recorrer eso con 'for' (tenía que ser una tabla y es nil)")
 falla("return 5 // 0", "no se puede dividir por cero")
 falla("return 5 % 0", "no se puede sacar el resto de dividir por cero")
@@ -131,6 +135,7 @@ falla("local x = 1\nx +=\n nil", "s:2:")
 LuaJ.language = "en"
 local f, msg = load("x = = 5", "=s")
 busca(LuaJ.translate(msg), "s:1: unexpected symbol near '='")
+busca(LuaJ.translate("s:1: attempt to call a nil value (global 'pritn')"), "(did you mean 'print'?)")
 LuaJ.language = "es"
 igual = nil
 busca(LuaJ.translate("algo que no conoce"), "algo que no conoce")
