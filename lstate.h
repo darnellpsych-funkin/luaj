@@ -342,6 +342,13 @@ typedef struct global_State {
   lu_byte gcstopem;  /* stops emergency collections */
   lu_byte gcstp;  /* control whether GC is running */
   lu_byte gcemergency;  /* true if this is an emergency collection */
+  /* LuaJ: */
+  lu_byte luaj;  /* dialect for new chunks (LUAJ_* flags) */
+  unsigned int jcalls;  /* number of calls from the host (lua_jnewcall) */
+  unsigned int jtimed;  /* the one that is being timed */
+  double jstart;  /* when it was seen for the first time */
+  double jtimeout;  /* maximum time (in seconds) for a call (0: no limit) */
+  TString *jmethods;  /* "__methods" */
   GCObject *allgc;  /* list of all collectable objects */
   GCObject **sweepgc;  /* current position of sweep in list */
   GCObject *finobj;  /* list of collectable objects with finalizers */

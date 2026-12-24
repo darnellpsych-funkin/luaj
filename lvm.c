@@ -23,6 +23,7 @@
 #include "ldo.h"
 #include "lfunc.h"
 #include "lgc.h"
+#include "ljvm.h"
 #include "lobject.h"
 #include "lopcodes.h"
 #include "lstate.h"
@@ -1131,7 +1132,17 @@ void luaV_finishOp (lua_State *L) {
 ** Execute a jump instruction. The 'updatetrap' allows signals to stop
 ** tight loops. (Without it, the local copy of 'trap' could never change.)
 */
-#define dojump(ci,i,e)	{ pc += GETARG_sJ(i) + e; updatetrap(ci); }
+#define dojump(ci,i,e)	{ int jdest_ = GETARG_sJ(i) + e; pc += jdest_; \
+	  updatetrap(ci); if (jdest_ < 0) jcount(ci); }
+
+
+/*
+** LuaJ: executed when a loop jumps back. From time to time, checks whether
+** the script is taking too long.
+*/
+#define jcount(ci)  \
+	{ if (l_unlikely((++jloops & 0xFFFF) == 0)) \
+	    halfProtect(luaJ_checktime(L)); }
 
 
 /* for test instructions, execute the jump instruction that follows it */
@@ -1208,6 +1219,7 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
   StkId base;
   const Instruction *pc;
   int trap;
+  unsigned int jloops = 0;  /* LuaJ: counter for 'jcount' */
 #if LUA_USE_JUMPTABLE
 #include "ljumptab.h"
 #endif
@@ -1439,6 +1451,12 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
         TValue *rc = KC(i);
         TString *key = tsvalue(rc);  /* key must be a short string */
         setobj2s(L, ra + 1, rb);
+        if (ttisfulluserdata(rb) && uvalue(rb)->metatable != NULL) {
+          int found;  /* LuaJ: method of an object of the game? */
+          Table *mt = uvalue(rb)->metatable;
+          halfProtect(found = luaJ_method(L, mt, key, ra));
+          if (found) { vmbreak; }
+        }
         luaV_fastget(rb, key, s2v(ra), luaH_getshortstr, tag);
         if (tagisempty(tag))
           Protect(luaV_finishget(L, rb, rc, ra, tag));
@@ -1753,6 +1771,8 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
         else  /* previous instruction set top */
           b = cast_int(L->top.p - ra);
         savepc(ci);  /* several calls here can raise errors */
+        if (l_unlikely((++jloops & 0xFFFF) == 0))
+          luaJ_checktime(L);  /* LuaJ */
         if (TESTARG_k(i)) {
           luaF_closeupval(L, base);  /* close upvalues from current call */
           lua_assert(L->tbclist.p < base);  /* no pending tbc variables */
@@ -1851,6 +1871,7 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
         else if (floatforloop(L, ra))  /* float loop */
           pc -= GETARG_Bx(i);  /* jump back */
         updatetrap(ci);  /* allows a signal to break the loop */
+        jcount(ci);  /* LuaJ */
         vmbreak;
       }
       vmcase(OP_FORPREP) {
@@ -1869,6 +1890,10 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
        */
        StkId ra = RA(i);
        TValue temp;  /* to swap control and closing variables */
+       if ((cl->p->flag & PF_LUAJ) && !ttisfunction(s2v(ra))) {
+         Protect(luaJ_forprep(L, ra));  /* LuaJ: 'for ... in table' */
+         updatestack(ci);
+       }
        setobj(L, &temp, s2v(ra + 3));
        setobjs2s(L, ra + 3, ra + 2);
        setobj2s(L, ra + 2, &temp);
@@ -1903,6 +1928,7 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
         StkId ra = RA(i);
         if (!ttisnil(s2v(ra + 3)))  /* continue loop? */
           pc -= GETARG_Bx(i);  /* jump back */
+        jcount(ci);  /* LuaJ */
         vmbreak;
       }}
       vmcase(OP_SETLIST) {

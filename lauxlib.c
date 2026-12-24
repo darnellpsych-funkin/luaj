@@ -11,6 +11,7 @@
 
 
 #include <errno.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +24,7 @@
 */
 
 #include "lua.h"
+#include "luaj.h"
 
 #include "lauxlib.h"
 #include "llimits.h"
@@ -449,6 +451,12 @@ LUALIB_API lua_Integer luaL_checkinteger (lua_State *L, int arg) {
   int isnum;
   lua_Integer d = lua_tointegerx(L, arg, &isnum);
   if (l_unlikely(!isnum)) {
+    if (lua_jdialect(L, -1) & LUAJ_COMPAT) {  /* LuaJ: as in Lua 5.1? */
+      lua_Number n = lua_tonumberx(L, arg, &isnum);
+      if (isnum && lua_numbertointeger((n < 0 ? l_mathop(ceil)(n)
+                                              : l_mathop(floor)(n)), &d))
+        return d;  /* 3.7 is accepted as 3 */
+    }
     interror(L, arg);
   }
   return d;

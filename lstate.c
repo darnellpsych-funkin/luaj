@@ -20,6 +20,7 @@
 #include "ldo.h"
 #include "lfunc.h"
 #include "lgc.h"
+#include "ljvm.h"
 #include "llex.h"
 #include "lmem.h"
 #include "lstate.h"
@@ -215,6 +216,7 @@ static void f_luaopen (lua_State *L, void *ud) {
   stack_init(L, L);  /* init stack */
   luaS_init(L);
   luaT_init(L);
+  luaJ_init(L);  /* LuaJ */
   luaX_init(L);
   init_registry(L, g);
   g->gcstp = 0;  /* allow gc */
@@ -367,6 +369,9 @@ LUA_API lua_State *lua_newstate (lua_Alloc f, void *ud, unsigned seed) {
   g->strt.size = g->strt.nuse = 0;
   g->strt.hash = NULL;
   setnilvalue(&g->l_registry);
+  g->luaj = 0;  /* LuaJ: by default, plain Lua */
+  g->jcalls = g->jtimed = 0;
+  g->jstart = g->jtimeout = 0;
   g->panic = NULL;
   g->gcstate = GCSpause;
   g->gckind = KGC_INC;

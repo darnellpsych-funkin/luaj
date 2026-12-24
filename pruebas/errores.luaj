@@ -1,0 +1,139 @@
+-- errores.luaj: los mensajes de error (en español) y sus líneas
+
+local ok, malas = 0, 0
+local function busca(msg, texto, codigo)
+	if type(msg) == "string" and msg:find(texto, 1, true) then
+		ok++
+	else
+		malas++
+		print(`con: {codigo}\nsalió: {msg}\ny tenía que decir: {texto}\n`)
+	end
+end
+
+-- error al compilar
+local function mal(codigo, texto, modo = "tx")
+	local f, msg = load(codigo, "=s", modo)
+	if f then error("se compiló: " .. codigo, 2) end
+	busca(LuaJ.translate(msg), texto, codigo)
+end
+
+-- error al ejecutar
+local function falla(codigo, texto, modo = "tx")
+	local f, msg = load(codigo, "=s", modo)
+	if !f then error(msg, 2) end
+	local bien, e = pcall(f)
+	if bien then error("no falló: " .. codigo, 2) end
+	busca(LuaJ.translate(e), texto, codigo)
+end
+
+mal("x = = 5", "s:1: algo está mal escrito, cerca de '='")
+mal("if x = 5 then end", "s:1: falta 'then' (para comparar se usa '==')")
+mal("while x do\n\nfoo()\n", "s:4: falta un 'end' para cerrar el 'while' de la línea 1, cerca del final del archivo")
+mal("function f()\n  if a then\n end\n\n", "falta un 'end' para cerrar el 'function' de la línea 1")
+mal("foo(1, 2", "s:1: falta ')', cerca del final del archivo")
+mal("local x = 'hola", "falta cerrar un texto con comillas")
+mal("local x = `hola {nombre", "falta '}'")
+mal("local x = `hola {nombre}", "falta cerrar un texto con comillas")
+mal("continue", "s:1: hay un 'continue' fuera de un bucle")
+mal("break", "hay un 'break' fuera de un bucle")
+mal("for i = 1, 3 do local f = function() continue end end", "hay un 'continue' fuera de un bucle")
+mal("try break end", "hay un 'break' fuera de un bucle")
+mal("local function f() try continue end end", "hay un 'continue' fuera de un bucle")
+mal("for i = 1, 3 do local f = () -> do try break end end end", "hay un 'break' fuera de un bucle")
+mal("switch x do\ncase 1 then\n foo()\n", "falta un 'end' para cerrar el 'switch' de la línea 1")
+mal("switch x do foo() end", "falta un 'end' para cerrar el 'switch'")
+mal("try\n\nfoo()", "falta un 'end' para cerrar el 'try' de la línea 1")
+mal("class A\n x = 1\n", "falta un 'end' para cerrar el 'class' de la línea 1")
+mal("class A x = end", "algo está mal escrito, cerca de 'end'")
+mal("class A 5 end", "tenía que ir un nombre, cerca de '5'")
+mal("x + 1", "algo está mal escrito")
+mal("x + = 1", "algo está mal escrito, cerca de '+'")
+mal("a, b += 1", "falta '='")
+mal("f() += 1", "algo está mal escrito, cerca de '<op>='")
+mal("f()++", "algo está mal escrito, cerca de '++'")
+mal("local x <const> = 5\nx += 1", "s:2: 'x' es una constante, no se puede cambiar")
+mal("local x = a ? b", "falta ':', cerca del final del archivo")
+mal("local x = if a then b", "falta 'else'")
+mal("local x = (a, b -> 1", "falta ')'")
+mal("local f = (a, 5) -> 1", "tenía que ir el nombre de un parámetro, cerca de '5'")
+mal("local function f(a = 5, ..., b) end", "la lista de parámetros está mal escrita, cerca de ','")
+mal("local function f(a, ..., b) end", "falta ')', cerca de ','")
+mal("local {a, b = t", "falta '}'")
+mal("local {5} = t", "tenía que ir un nombre")
+mal("local [a, b] t", "falta '='")
+mal("import a.b.5", "algo está mal escrito, cerca de '.5'")
+mal("import a.", "tenía que ir un nombre")
+mal("x = 0b12", "ese número está mal escrito")
+mal("x = 5px", "ese número está mal escrito")
+mal("x = \"\\q\"", "después de '\\' va una letra que no existe")
+mal("goto nada", "no existe la etiqueta 'nada' del goto de la línea 1")
+mal("repeat if x then continue end local y = 1 until y", "continue")
+mal("/* sin cerrar", "falta cerrar el comentario que empieza en la línea 1")
+mal("a?.b, c = 1, 2", "algo está mal escrito")
+mal("x = {a = 1", "falta '}'")
+mal("end", "sobra algo")
+-- sin la sintaxis de LuaJ
+mal("x += 1", "algo está mal escrito", "tl")
+mal("x = a != b", "algo está mal escrito", "tl")
+mal("x = `a`", "algo está mal escrito", "tl")
+mal("local f = x -> x", "algo está mal escrito", "tl")
+mal("switch x do end", "algo está mal escrito", "tj")
+mal("class A end", "algo está mal escrito", "tj")
+mal("for i in 0...5 do end", "ese número está mal escrito", "tl")
+
+falla("noexiste()", "s:1: la función 'noexiste' no existe")
+falla("local a = {} a.b.c = 1", "s:1: no se puede leer ni cambiar un campo del campo 'b', porque es nil")
+falla("noexiste.x = 1", "no se puede leer ni cambiar un campo de 'noexiste', porque no existe (es nil)")
+falla("local a = {} a:met()", "el método 'met' no existe en ese objeto")
+falla("local a = {} a.met()", "la función 'met' no existe")
+falla("local a = 'x' .. nil", "no se puede unir nil con un texto")
+falla("local a = {} .. 'x'", "no se puede unir una tabla con un texto")
+falla("local a = nil + 1", "no se puede hacer una cuenta con nil")
+falla("local v; local a = v * 2", "no se puede hacer una cuenta con la variable 'v', porque es nil")
+falla("x = 5; x()", "no se puede llamar a la variable 'x' como si fuera una función, porque es un número")
+falla("return 1 < 'a'", "no se puede comparar un número con un texto")
+falla("return {} < {}", "no se puede comparar cuál es mayor entre dos valores que son una tabla")
+falla("return #5", "no se puede medir (#) un número")
+falla("\n\nerror('mio')", "s:3: mio")
+falla("math.floor('a')", "el valor número 1 de floor() está mal: tenía que ser un número y es un texto")
+falla("math.floor()", "el valor número 1 de floor() está mal: tenía que ser un número y es nada")
+falla("('x'):rep()", "el valor número 1 de rep() está mal")
+falla("for i = 1, 'x' do end", "el segundo valor del 'for' tiene que ser un número (es un texto)")
+falla("for i = 1, 5, 0 do end", "el tercer valor del 'for' no puede ser 0")
+falla("for k, v in nil do end", "la función 'for iterator' no existe")
+falla("for k, v in pairs(nil) do end", "no se puede recorrer eso con 'for' (tenía que ser una tabla y es nil)")
+falla("return 5 // 0", "no se puede dividir por cero")
+falla("return 5 % 0", "no se puede sacar el resto de dividir por cero")
+falla("local function f() return f() + 1 end f()", "una función se llama a sí misma sin parar")
+falla("local t = {} t[nil] = 1", "el índice de la tabla es nil")
+falla("import a.b.C", "no existe la clase 'a.b.C'")
+falla("class A extends NoExiste end", "la clase 'A' se extiende de una clase que no existe")
+falla("x = 5; class A extends x end", "la clase 'A' no se puede extender de algo que no es una clase")
+falla("class A get x() return 1 end end A().x = 2", "la propiedad 'x' no se puede cambiar")
+falla("esperar(1)", "acá no se puede usar esperar()")
+falla("pritn('hola')", "la función 'pritn' no existe (¿quisiste decir 'print'?)")
+falla("LoadString('a')", "(¿quisiste decir 'loadstring'?)")
+falla("table.concat({1, {}})", "table.concat no puede unir el elemento 2 de la tabla, que es una tabla")
+falla("('a'):find('[')", "el patrón de búsqueda está mal escrito (missing ']')")
+falla("('a'):gsub('a', '%')", "el signo % se escribe %%")
+falla("require('noexiste')", "no se encontró el módulo 'noexiste'")
+
+-- las líneas son las correctas
+falla("local a = 1\nlocal b = a ? 2 : 3\nlocal c = `x {\n a} y`\nnada()", "s:5:")
+falla("local t = nil\nlocal x = t?.a\n  ?? 5\nlocal y = t.b", "s:4:")
+falla("local f = (a, b = 2) ->\n a + b + nil\nf(1)", "s:2:")
+falla("switch 1 do\n case 1 then\n  nada()\n end", "s:3:")
+falla("try\n nada()\nfinally\n x = 1\nend", "s:2:")
+falla("class A\n function m()\n  nada()\n end\nend\nA():m()", "s:3:")
+falla("local x = 1\nx +=\n nil", "s:2:")
+
+-- en inglés quedan igual
+LuaJ.language = "en"
+local f, msg = load("x = = 5", "=s")
+busca(LuaJ.translate(msg), "s:1: unexpected symbol near '='")
+LuaJ.language = "es"
+igual = nil
+busca(LuaJ.translate("algo que no conoce"), "algo que no conoce")
+
+print(`errores.luaj: {ok} pruebas bien`)
+if malas > 0 then error(malas .. " pruebas mal", 0) end

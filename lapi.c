@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "lua.h"
+#include "luaj.h"
 
 #include "lapi.h"
 #include "ldebug.h"
@@ -144,6 +145,21 @@ LUA_API lua_CFunction lua_atpanic (lua_State *L, lua_CFunction panicf) {
   lua_lock(L);
   old = G(L)->panic;
   G(L)->panic = panicf;
+  lua_unlock(L);
+  return old;
+}
+
+
+/*
+** LuaJ: changes the dialect used by new chunks and returns the previous
+** one. (-1 only returns the current dialect.)
+*/
+LUA_API int lua_jdialect (lua_State *L, int dialect) {
+  int old;
+  lua_lock(L);
+  old = G(L)->luaj;
+  if (dialect >= 0)
+    G(L)->luaj = cast_byte(dialect);
   lua_unlock(L);
   return old;
 }
@@ -369,7 +385,7 @@ LUA_API int lua_compare (lua_State *L, int index1, int index2, int op) {
 LUA_API unsigned lua_numbertocstring (lua_State *L, int idx, char *buff) {
   const TValue *o = index2value(L, idx);
   if (ttisnumber(o)) {
-    unsigned len = luaO_tostringbuff(o, buff);
+    unsigned len = luaO_jtostringbuff(L, o, buff);
     buff[len++] = '\0';  /* add final zero */
     return len;
   }

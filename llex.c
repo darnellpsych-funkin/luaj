@@ -15,6 +15,7 @@
 
 #include "lua.h"
 
+#include "lcode.h"
 #include "lctype.h"
 #include "ldebug.h"
 #include "ldo.h"
@@ -49,7 +50,9 @@ static const char *const luaX_tokens [] = {
     "return", "then", "true", "until", "while",
     "//", "..", "...", "==", ">=", "<=", "~=",
     "<<", ">>", "::", "<eof>",
-    "<number>", "<integer>", "<name>", "<string>"
+    "<number>", "<integer>", "<name>", "<string>",
+    /* LuaJ */
+    "'<op>='", "'++'", "'->'", "'?\?'", "'?'", "<text>"
 };
 
 
@@ -184,6 +187,7 @@ void luaX_setinput (lua_State *L, LexState *ls, ZIO *z, TString *source,
   ls->linenumber = 1;
   ls->lastline = 1;
   ls->source = source;
+  ls->jtern = ls->jblock = ls->jclass = 0;  /* LuaJ */
   /* all three strings here ("_ENV", "break", "global") were fixed,
      so they cannot be collected */
   ls->envn = luaS_newliteral(L, LUA_ENV);  /* get env string */
@@ -228,6 +232,122 @@ static int check_next2 (LexState *ls, const char *set) {
 }
 
 
+/*
+** {======================================================
+** LuaJ: with its syntax, the whole source is in memory (see 'f_parser'),
+** so the scanner can look ahead as much as it needs.
+** =======================================================
+*/
+
+/*
+** Position of the current character. '*end' gets the end of the source.
+*/
+const char *luaX_jhere (LexState *ls, const char **end) {
+  if (ls->current == EOZ || ls->lookahead.token != TK_EOS)
+    return (*end = "");  /* nothing (known) ahead */
+  *end = ls->z->p + ls->z->n;
+  return ls->z->p - 1;
+}
+
+
+/*
+** Character after the current one.
+*/
+static int jpeek (LexState *ls) {
+  return (ls->current != EOZ && ls->z->n > 0) ? cast_uchar(*ls->z->p) : EOZ;
+}
+
+
+/*
+** Name of a reserved word (to use it as the name of a field, 'x.end').
+** NULL if the token is not a reserved word.
+*/
+TString *luaX_jreserved (LexState *ls, int token) {
+  const char *s;
+  if (token < FIRST_RESERVED || token >= FIRST_RESERVED + NUM_RESERVED)
+    return NULL;
+  s = luaX_tokens[token - FIRST_RESERVED];
+  return luaX_newstring(ls, s, strlen(s));
+}
+
+
+/*
+** '+=' and others: the operator was already read, now checks the '='.
+*/
+static int jopassign (LexState *ls, SemInfo *seminfo, int op, int token) {
+  if (jsyntax(ls) && ls->current == '=') {
+    next(ls);
+    seminfo->i = op;
+    return TK_OPASSIGN;
+  }
+  return token;
+}
+
+
+/*
+** '?' was already read: '??', '??=', '?' of a safe access ('a?.b') or
+** '?' of 'a ? b : c'. 'spaces' tells whether there were spaces before.
+*/
+static int jquestion (LexState *ls, SemInfo *seminfo, int spaces) {
+  switch (ls->current) {
+    case '?': {
+      next(ls);
+      return jopassign(ls, seminfo, JOP_COAL, TK_COAL);
+    }
+    case '.': {  /* '?.5' is not an access */
+      int c = jpeek(ls);
+      return (c != EOZ && lislalpha(c)) ? TK_SAFE : '?';
+    }
+    case ':': return TK_SAFE;
+    case '[': case '(': return spaces ? '?' : TK_SAFE;
+    default: return '?';
+  }
+}
+
+
+/*
+** Comment as those of HScript; its '/' was already read.
+*/
+static void jskipcomment (LexState *ls) {
+  int line = ls->linenumber;
+  next(ls);  /* skip '*' */
+  while (!(ls->current == '*' && jpeek(ls) == '/')) {
+    if (ls->current == EOZ)
+      lexerror(ls, luaO_pushfstring(ls->L,
+                   "unfinished long comment (starting at line %d)", line),
+                   TK_EOS);
+    else if (currIsNewline(ls)) inclinenumber(ls);
+    else next(ls);
+  }
+  next(ls); next(ls);  /* skip end of the comment */
+}
+
+
+/*
+** Binary numeral: '0b' was already read (the '0' is in the buffer).
+*/
+static int jreadbinary (LexState *ls, SemInfo *seminfo) {
+  lua_Unsigned n = 0;
+  int digits = 0;
+  save_and_next(ls);  /* 'b' */
+  while (ls->current == '0' || ls->current == '1' || ls->current == '_') {
+    if (ls->current != '_') {
+      n = (n << 1) | cast_uint(ls->current - '0');
+      digits++;
+    }
+    save_and_next(ls);
+  }
+  if (digits == 0 || digits > 64 || lislalnum(ls->current)) {
+    save(ls, '\0');
+    lexerror(ls, "malformed number", TK_FLT);
+  }
+  seminfo->i = l_castU2S(n);
+  return TK_INT;
+}
+
+/* }====================================================== */
+
+
 /* LUA_NUMBER */
 /*
 ** This function is quite liberal in what it accepts, as 'luaO_str2num'
@@ -249,7 +369,18 @@ static int read_numeral (LexState *ls, SemInfo *seminfo) {
   save_and_next(ls);
   if (first == '0' && check_next2(ls, "xX"))  /* hexadecimal? */
     expo = "Pp";
+  else if (first == '0' && jsyntax(ls) &&  /* LuaJ: '0b101' */
+           (ls->current == 'b' || ls->current == 'B'))
+    return jreadbinary(ls, seminfo);
   for (;;) {
+    if (jsyntax(ls)) {  /* LuaJ */
+      if (ls->current == '.' && jpeek(ls) == '.')  /* '0...10' or '1..x' */
+        break;
+      if (ls->current == '_' && lisxdigit(jpeek(ls))) {  /* '1_000' */
+        next(ls);
+        continue;
+      }
+    }
     if (check_next2(ls, expo))  /* exponent mark? */
       check_next2(ls, "-+");  /* optional exponent sign */
     else if (lisxdigit(ls->current) || ls->current == '.')  /* '%x|%.' */
@@ -401,8 +532,13 @@ static int readdecesc (LexState *ls) {
 }
 
 
-static void read_string (LexState *ls, int del, SemInfo *seminfo) {
-  save_and_next(ls);  /* keep delimiter (for error messages) */
+/*
+** LuaJ: also reads the pieces of the texts with variables, between '`'
+** and '{' or between '}' and '{' or '`'. Then 'del' is '`' and the
+** function returns TK_TEXT if the piece finished with a '{'.
+*/
+static int read_piece (LexState *ls, int del, SemInfo *seminfo) {
+  int token = TK_STRING;
   while (ls->current != del) {
     switch (ls->current) {
       case EOZ:
@@ -410,8 +546,20 @@ static void read_string (LexState *ls, int del, SemInfo *seminfo) {
         break;  /* to avoid warnings */
       case '\n':
       case '\r':
+        if (del == '`') {  /* LuaJ: these texts can have several lines */
+          save(ls, '\n');
+          inclinenumber(ls);
+          break;
+        }
         lexerror(ls, "unfinished string", TK_STRING);
         break;  /* to avoid warnings */
+      case '{':  /*}*/
+        if (del == '`') {  /* LuaJ: an expression comes now? */
+          token = TK_TEXT;
+          goto endpiece;
+        }
+        save_and_next(ls);
+        break;
       case '\\': {  /* escape sequences */
         int c;  /* final character to be saved */
         save_and_next(ls);  /* keep '\\' for error messages */
@@ -428,6 +576,9 @@ static void read_string (LexState *ls, int del, SemInfo *seminfo) {
           case '\n': case '\r':
             inclinenumber(ls); c = '\n'; goto only_save;
           case '\\': case '\"': case '\'':
+            c = ls->current; goto read_save;
+          case '`': case '{': case '}':  /* LuaJ */
+            esccheck(ls, del == '`', "invalid escape sequence");
             c = ls->current; goto read_save;
           case EOZ: goto no_save;  /* will raise an error next loop */
           case 'z': {  /* zap following span of spaces */
@@ -458,27 +609,54 @@ static void read_string (LexState *ls, int del, SemInfo *seminfo) {
         save_and_next(ls);
     }
   }
+ endpiece:
   save_and_next(ls);  /* skip delimiter */
   seminfo->ts = luaX_newstring(ls, luaZ_buffer(ls->buff) + 1,
                                    luaZ_bufflen(ls->buff) - 2);
+  return token;
+}
+
+
+static int read_string (LexState *ls, int del, SemInfo *seminfo) {
+  save_and_next(ls);  /* keep delimiter (for error messages) */
+  return read_piece(ls, del, seminfo);
+}
+
+
+/*
+** LuaJ: the current token is the '}' that closes an expression inside a
+** text; goes on with the text.
+*/
+void luaX_jtext (LexState *ls) {
+  lua_assert(ls->t.token == /*{*/ '}' && ls->lookahead.token == TK_EOS);
+  ls->lastline = ls->linenumber;
+  luaZ_resetbuffer(ls->buff);
+  save(ls, /*{*/ '}');  /* as if it were the initial delimiter */
+  ls->t.token = read_piece(ls, '`', &ls->t.seminfo);
 }
 
 
 static int llex (LexState *ls, SemInfo *seminfo) {
+  int spaces = 0;  /* LuaJ: true if there are spaces before the token */
   luaZ_resetbuffer(ls->buff);
   for (;;) {
     switch (ls->current) {
       case '\n': case '\r': {  /* line breaks */
         inclinenumber(ls);
+        spaces = 1;
         break;
       }
       case ' ': case '\f': case '\t': case '\v': {  /* spaces */
         next(ls);
+        spaces = 1;
         break;
       }
       case '-': {  /* '-' or '--' (comment) */
         next(ls);
-        if (ls->current != '-') return '-';
+        if (ls->current != '-') {
+          if (jsyntax(ls) && check_next1(ls, '>')) return TK_ARROW;
+          return jopassign(ls, seminfo, OPR_SUB, '-');
+        }
         /* else is a comment */
         next(ls);
         if (ls->current == '[') {  /* long comment? */
@@ -508,24 +686,33 @@ static int llex (LexState *ls, SemInfo *seminfo) {
       case '=': {
         next(ls);
         if (check_next1(ls, '=')) return TK_EQ;  /* '==' */
+        else if (jsyntax(ls) && check_next1(ls, '>')) return TK_ARROW;
         else return '=';
       }
       case '<': {
         next(ls);
         if (check_next1(ls, '=')) return TK_LE;  /* '<=' */
-        else if (check_next1(ls, '<')) return TK_SHL;  /* '<<' */
+        else if (check_next1(ls, '<'))  /* '<<' */
+          return jopassign(ls, seminfo, OPR_SHL, TK_SHL);
         else return '<';
       }
       case '>': {
         next(ls);
         if (check_next1(ls, '=')) return TK_GE;  /* '>=' */
-        else if (check_next1(ls, '>')) return TK_SHR;  /* '>>' */
+        else if (check_next1(ls, '>'))  /* '>>' */
+          return jopassign(ls, seminfo, OPR_SHR, TK_SHR);
         else return '>';
       }
       case '/': {
         next(ls);
-        if (check_next1(ls, '/')) return TK_IDIV;  /* '//' */
-        else return '/';
+        if (check_next1(ls, '/'))  /* '//' */
+          return jopassign(ls, seminfo, OPR_IDIV, TK_IDIV);
+        else if (jsyntax(ls) && ls->current == '*') {  /* LuaJ: comment? */
+          jskipcomment(ls);
+          spaces = 1;
+          break;
+        }
+        else return jopassign(ls, seminfo, OPR_DIV, '/');
       }
       case '~': {
         next(ls);
@@ -535,7 +722,8 @@ static int llex (LexState *ls, SemInfo *seminfo) {
       case ':': {
         next(ls);
         if (check_next1(ls, ':')) return TK_DBCOLON;  /* '::' */
-        else return ':';
+        seminfo->i = spaces;  /* LuaJ: for 'a ? b : c' */
+        return ':';
       }
       case '"': case '\'': {  /* short literal strings */
         read_string(ls, ls->current, seminfo);
@@ -546,7 +734,7 @@ static int llex (LexState *ls, SemInfo *seminfo) {
         if (check_next1(ls, '.')) {
           if (check_next1(ls, '.'))
             return TK_DOTS;   /* '...' */
-          else return TK_CONCAT;   /* '..' */
+          else return jopassign(ls, seminfo, OPR_CONCAT, TK_CONCAT);
         }
         else if (!lisdigit(ls->current)) return '.';
         else return read_numeral(ls, seminfo);
@@ -557,6 +745,48 @@ static int llex (LexState *ls, SemInfo *seminfo) {
       }
       case EOZ: {
         return TK_EOS;
+      }
+      /* LuaJ: symbols of its syntax */
+      case '+': {
+        next(ls);
+        if (jsyntax(ls) && check_next1(ls, '+')) return TK_INC;  /* '++' */
+        return jopassign(ls, seminfo, OPR_ADD, '+');
+      }
+      case '*': {
+        next(ls);
+        return jopassign(ls, seminfo, OPR_MUL, '*');
+      }
+      case '%': {
+        next(ls);
+        return jopassign(ls, seminfo, OPR_MOD, '%');
+      }
+      case '^': {
+        next(ls);
+        return jopassign(ls, seminfo, OPR_POW, '^');
+      }
+      case '&': {
+        next(ls);
+        if (jsyntax(ls) && check_next1(ls, '&')) return TK_AND;  /* '&&' */
+        return jopassign(ls, seminfo, OPR_BAND, '&');
+      }
+      case '|': {
+        next(ls);
+        if (jsyntax(ls) && check_next1(ls, '|')) return TK_OR;  /* '||' */
+        return jopassign(ls, seminfo, OPR_BOR, '|');
+      }
+      case '!': {
+        next(ls);
+        if (!jsyntax(ls)) return '!';
+        return check_next1(ls, '=') ? TK_NE : TK_NOT;
+      }
+      case '?': {
+        next(ls);
+        return jsyntax(ls) ? jquestion(ls, seminfo, spaces) : '?';
+      }
+      case '`': {  /* text with variables */
+        if (jsyntax(ls)) return read_string(ls, '`', seminfo);
+        next(ls);
+        return '`';
       }
       default: {
         if (lislalpha(ls->current)) {  /* identifier or reserved word? */

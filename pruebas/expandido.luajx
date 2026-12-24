@@ -1,0 +1,338 @@
+-- expandido.luajx: prueba la sintaxis de los .luajx
+
+local ok = 0
+local function igual(a, b, que)
+	if a != b then
+		error(`{que ?? "?"}: salió {a} y tenía que ser {b}`, 2)
+	end
+	ok++
+end
+
+-- switch ---------------------------------------------------------------------
+do
+	local function que(n)
+		switch n do
+			case 1 then
+				return "uno"
+			case 2, 3 then
+				return "dos o tres"
+			case "hola" then
+				return "texto"
+			case -1 then return "menos uno"
+			case nil then return "nada"
+			case true, false then return "booleano"
+			default
+				return "otro"
+		end
+	end
+	igual(que(1), "uno"); igual(que(2), "dos o tres"); igual(que(3), "dos o tres")
+	igual(que("hola"), "texto"); igual(que(-1), "menos uno"); igual(que(50), "otro")
+	igual(que(nil), "nada"); igual(que(true), "booleano"); igual(que(false), "booleano")
+
+	-- sin default, con break y continue del bucle de afuera
+	local s = ""
+	for i = 1, 6 do
+		switch (i)
+			case 2 then continue
+			case 5 then break
+			case 3 then
+				local x = i * 2
+				s ..= `[{x}]`
+		end
+		s ..= i
+	end
+	igual(s, "1[6]34")
+
+	-- uno adentro de otro
+	local function doble(a, b)
+		switch a do
+			case 1 then
+				switch b do
+					case 1 then return "1-1"
+					default then return "1-?"
+				end
+			default do
+				return "?"
+		end
+	end
+	igual(doble(1, 1), "1-1"); igual(doble(1, 2), "1-?"); igual(doble(2, 1), "?")
+
+	-- el valor se calcula una sola vez, y los casos pueden ser expresiones
+	local veces = 0
+	local function f() veces++ return 4 end
+	switch f() do
+		case 1 + 1 then error("no")
+		case 2 * 2 then ok++
+		default error("no")
+	end
+	igual(veces, 1)
+	switch 5 do end
+	switch 5 do default ok++ end
+	switch f() case 4 then ok++ end
+
+	-- se pueden seguir usando esos nombres
+	local case, default, switch = 1, 2, 3
+	igual(case + default + switch, 6)
+	switch = 5
+	igual(switch, 5)
+	switch switch do
+		case 5 then default = 7
+	end
+	igual(default, 7)
+end
+
+-- try ------------------------------------------------------------------------
+do
+	local s = ""
+	try
+		s ..= "a"
+		error("falla")
+		s ..= "b"
+	catch e
+		s ..= "c"
+		igual(string.find(e, "falla", 1, true) != nil, true)
+	finally
+		s ..= "d"
+	end
+	igual(s, "acd")
+
+	-- sin error
+	s = ""
+	try s ..= "a" catch e s ..= "b" finally s ..= "c" end
+	igual(s, "ac")
+
+	-- sin catch: ignora el error
+	try error("nada") end
+	try
+		local x = nil
+		x.y = 1
+	end
+	ok++
+
+	-- con return
+	local function f(n)
+		try
+			if n == 1 then return "uno" end
+			if n == 2 then return "a", nil, "c" end
+			if n == 3 then error("x") end
+			if n == 4 then return end
+		catch (e)
+			return "error"
+		end
+		return "final"
+	end
+	igual(f(1), "uno"); igual(f(3), "error"); igual(f(5), "final"); igual(f(4), nil)
+	igual(select("#", f(2)), 3); igual(select("#", f(4)), 0)
+	igual(select(3, f(2)), "c")
+
+	-- break y continue salen del bucle que está afuera
+	s = ""
+	for i = 1, 10 do
+		try
+			if i == 2 then continue end
+			if i == 4 then error("cuatro") end
+			if i == 6 then break end
+			s ..= i
+		catch
+			s ..= "!"
+			continue
+		end
+		s ..= " "
+	end
+	igual(s, "1 3 !5 ")
+
+	-- uno adentro de otro, con return desde el de más adentro
+	local orden = ""
+	local function g()
+		for i = 1, 3 do
+			try
+				try
+					if i == 2 then return i, "listo" end
+				finally
+					orden ..= "f" .. i
+				end
+			finally
+				orden ..= "g" .. i
+			end
+		end
+		return "no"
+	end
+	local a, b = g()
+	igual(a, 2); igual(b, "listo"); igual(orden, "f1g1f2g2")
+
+	-- break desde dos try
+	local n = 0
+	while true do
+		n++
+		try try if n == 3 then break end end end
+	end
+	igual(n, 3)
+
+	-- finally sin catch: el error sigue
+	local paso = false
+	local bien, err = pcall(function()
+		try error("sigue", 0) finally paso = true end
+	end)
+	igual(bien, false); igual(err, "sigue"); igual(paso, true)
+
+	-- '...' adentro
+	local function h(...)
+		try return select("#", ...), ... end
+	end
+	igual(h(1, 2, 3), 3); igual(select(4, h(1, 2, 3)), 3); igual(h(), 0)
+
+	-- catch con el mismo nombre, valores que no son textos
+	try throw({codigo = 5}) catch e igual(e.codigo, 5) end
+	try error() catch e igual(type(e), "string") end
+	try throw "texto" catch e igual(e:find("texto") != nil, true) end
+
+	-- las variables de afuera se pueden cambiar
+	local x = 1
+	try x += 1; error() catch x += 10 end
+	igual(x, 12)
+
+	-- una línea sola que empieza con un nombre no es la variable de catch
+	local t = {}
+	try error("a") catch table.insert(t, 1) end
+	igual(#t, 1)
+	try error("a") catch t[2] = 5 end
+	igual(t[2], 5)
+
+	local try, catch, finally = 1, 2, 3
+	igual(try + catch + finally, 6)
+	-- dentro de una corrutina se puede hacer yield en un try
+	local co = coroutine.wrap(function()
+		try
+			coroutine.yield(1)
+			error("z")
+		catch e
+			coroutine.yield(2)
+		finally
+			coroutine.yield(3)
+		end
+		return 4
+	end)
+	igual(co(), 1); igual(co(), 2); igual(co(), 3); igual(co(), 4)
+end
+
+-- class ------------------------------------------------------------------------
+class Animal
+	nombre = "?"
+	patas = 4
+	cosas = {}          -- cada objeto tiene la suya
+	static cuantos = 0
+	doble = self.patas * 2
+
+	function new(nombre, patas)
+		self.nombre = nombre
+		self.patas = patas ?? self.patas
+		Animal.cuantos += 1
+	end
+
+	function hablar() return `{self.nombre} hace {self:sonido()}` end
+	function sonido() return "..." end
+	static function crear(...) return Animal(...) end
+
+	get descripcion() return `{this.nombre} ({this.patas} patas)` end
+	get mitad -> self.patas / 2
+	set mitad(v) self.patas = v * 2 end
+end
+
+class Perro extends Animal
+	raza = "callejero"
+	function new(nombre, raza = "salchicha")
+		super(nombre)
+		self.raza = raza
+	end
+	override function sonido() return "guau" end
+	function hablar() return super.hablar() .. "!" end
+	function __tostring() return "Perro " .. self.nombre end
+	function __add(otro) return self.nombre .. "+" .. otro.nombre end
+end
+
+class Cachorro extends Perro
+	function sonido() return super.sonido() .. "cito" end
+end
+
+do
+	local a = Animal("Tortuga")
+	igual(a.nombre, "Tortuga"); igual(a.patas, 4); igual(a:hablar(), "Tortuga hace ...")
+	igual(a.doble, 8)
+	igual(a.descripcion, "Tortuga (4 patas)")
+	a.mitad = 5
+	igual(a.patas, 10); igual(a.mitad, 5)
+	igual(pcall(() -> a.descripcion = 1), false)
+	local p = new Perro("Toby")
+	igual(p:hablar(), "Toby hace guau!"); igual(p.raza, "salchicha")
+	igual(tostring(p), "Perro Toby")
+	igual(p + a, "Toby+Tortuga")
+	igual(p.descripcion, "Toby (4 patas)")
+	local c = Cachorro.new("Firulais", "pug")
+	igual(c:hablar(), "Firulais hace guaucito!"); igual(c.raza, "pug")
+	igual(tostring(c), "Perro Firulais")
+	igual(Animal.cuantos, 3); igual(Perro.cuantos, 3)
+	igual(is(c, Animal), true); igual(is(a, Perro), false); igual(is(5, Perro), false)
+	table.insert(p.cosas, 1)
+	igual(#a.cosas, 0); igual(#p.cosas, 1)
+	igual(Animal.crear("x", 2).patas, 2)
+	igual(Animal:new("y").nombre, "y")
+	igual(tostring(Perro), "class Perro")
+
+	local class Punto
+		x = 0; y = 0
+		function new(x, y) self.x, self.y = x ?? 0, y ?? 0 end
+		function __eq(o) return self.x == o.x && self.y == o.y end
+		function __call(k) return self.x * k end
+	end
+	igual(Punto(1, 2) == Punto(1, 2), true)
+	igual(Punto(1, 2) == Punto(1, 3), false)
+	igual(Punto(4)(2), 8)
+
+	-- sin constructor, y el de la clase de arriba
+	local class Base function new(a) self.a = a end end
+	local class Hija extends Base b = 5 end
+	local class Nieta extends Hija function new(a) super(a + 1) end end
+	igual(Hija(3).a, 3); igual(Hija(3).b, 5); igual(Nieta(3).a, 4)
+	local class Vacia end
+	igual(Vacia().nada, nil)
+	igual(pcall(() -> do local class X extends NoExiste end end), false)
+
+	-- métodos con funciones adentro
+	local class Con
+		n = 0
+		function sumar(t) table.foreachi(t, (i, v) -> self.n += v) return self end
+		function __index(k) return k .. "?" end
+	end
+	igual(Con():sumar({1, 2, 3}).n, 6); igual(Con().cosa, "cosa?")
+end
+
+-- import -----------------------------------------------------------------------
+do
+	local pedidas = {}
+	LuaJ.import = nombre -> do
+		table.insert(pedidas, nombre)
+		return {nombre = nombre}
+	end
+	import flixel.tweens.FlxTween
+	import a.b.end as Fin
+	import Solo
+	igual(FlxTween.nombre, "flixel.tweens.FlxTween")
+	igual(Fin.nombre, "a.b.end"); igual(Solo.nombre, "Solo")
+	igual(#pedidas, 3)
+	local m = import("x.Y")
+	igual(m.nombre, "x.Y")
+	local import = 5
+	igual(import, 5)
+end
+
+-- var ----------------------------------------------------------------------------
+do
+	var x = 5
+	var y, z = 1, 2
+	igual(x + y + z, 8)
+	local var = 3
+	var = 4
+	igual(var, 4)
+end
+
+print(`expandido.luajx: {ok} pruebas bien`)

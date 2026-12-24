@@ -9,6 +9,7 @@
 
 #include <limits.h>
 
+#include "luaj.h"
 #include "lobject.h"
 #include "lzio.h"
 
@@ -39,8 +40,18 @@ enum RESERVED {
   TK_IDIV, TK_CONCAT, TK_DOTS, TK_EQ, TK_GE, TK_LE, TK_NE,
   TK_SHL, TK_SHR,
   TK_DBCOLON, TK_EOS,
-  TK_FLT, TK_INT, TK_NAME, TK_STRING
+  TK_FLT, TK_INT, TK_NAME, TK_STRING,
+  /* LuaJ: tokens of its syntax */
+  TK_OPASSIGN,  /* '+=' '-=' ... (the operator goes in 'seminfo.i') */
+  TK_INC,  /* '++' */
+  TK_ARROW,  /* '->' or '=>' */
+  TK_COAL,  /* '??' */
+  TK_SAFE,  /* '?' of '?.' '?[' '?:' '?(' */
+  TK_TEXT  /* piece of a text that is followed by '{' exp '}' */
 };
+
+/* LuaJ: code for '??=' in the 'seminfo.i' of TK_OPASSIGN (others: BinOpr) */
+#define JOP_COAL	100
 
 /* number of reserved words */
 #define NUM_RESERVED	(cast_int(TK_WHILE-FIRST_RESERVED + 1))
@@ -77,7 +88,19 @@ typedef struct LexState {
   TString *envn;  /* environment variable name */
   TString *brkn;  /* "break" name (used as a label) */
   TString *glbn;  /* "global" name (when not a reserved word) */
+  /* LuaJ: */
+  lu_byte dialect;  /* LUAJ_* flags for this chunk */
+  lu_byte jtern;  /* reading the middle part of 'a ? b : c' */
+  lu_byte jblock;  /* inside 'switch' or 'try' (more words end a block) */
+  lu_byte jclass;  /* inside a class (0: no; 1: yes) */
+  Table *jlib;  /* builtin functions (table LUAJ_LIB of the registry) */
 } LexState;
+
+
+/* LuaJ: tests for the dialect of the chunk */
+#define jsyntax(ls)	((ls)->dialect & LUAJ_SYNTAX)
+#define jexpanded(ls)	((ls)->dialect & LUAJ_X)
+#define jcompat(ls)	((ls)->dialect & (LUAJ_COMPAT | LUAJ_SYNTAX))
 
 
 LUAI_FUNC void luaX_init (lua_State *L);
@@ -88,6 +111,11 @@ LUAI_FUNC void luaX_next (LexState *ls);
 LUAI_FUNC int luaX_lookahead (LexState *ls);
 LUAI_FUNC l_noret luaX_syntaxerror (LexState *ls, const char *s);
 LUAI_FUNC const char *luaX_token2str (LexState *ls, int token);
+
+/* LuaJ: a position in the source (which is all in memory) */
+LUAI_FUNC const char *luaX_jhere (LexState *ls, const char **end);
+LUAI_FUNC void luaX_jtext (LexState *ls);
+LUAI_FUNC TString *luaX_jreserved (LexState *ls, int token);
 
 
 #endif

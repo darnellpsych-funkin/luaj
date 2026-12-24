@@ -1,0 +1,140 @@
+-- tareas.luajx: esperar(), cada(), esperarBeat()...
+
+local ok = 0
+local function igual(a, b, que)
+	if a != b then
+		error(`{que ?? "?"}: salió {a} y tenía que ser {b}`, 2)
+	end
+	ok++
+end
+
+local s
+local function pasa(tiempo, paso = 0.1)
+	for i = 1, math.round(tiempo / paso) do LuaJ.update(paso) end
+end
+
+-- lo que hace el engine: llama a las funciones del script con LuaJ.run
+local function llamar(f, ...)
+	return LuaJ.run(f, ...)
+end
+
+do  -- esperar
+	s = ""
+	llamar(function()
+		s ..= "a"
+		esperar(1)
+		s ..= "b"
+		wait(0.5)
+		s ..= "c"
+	end)
+	igual(s, "a"); pasa(0.9); igual(s, "a"); pasa(0.2); igual(s, "ab")
+	pasa(0.3); igual(s, "ab"); pasa(0.2); igual(s, "abc")
+	local bien, a, b = llamar((x, y) -> do return x + y, x * y end, 3, 4)
+	igual(bien, true); igual(a, 7); igual(b, 12)
+	igual(select("#", llamar(() -> nil)), 2)
+	igual(select("#", llamar(function() end)), 1)
+end
+
+do  -- un bucle con esperar no se atrasa
+	local veces = 0
+	llamar(function()
+		while true do veces++ esperar(0.25) end
+	end)
+	pasa(10, 0.0166)
+	igual(veces >= 40 && veces <= 41, true, `veces {veces}`)
+	LuaJ.reset()
+end
+
+do  -- cada, despues y cancelar
+	s = ""
+	local t = cada(0.5, i -> s ..= i)
+	pasa(1.6); igual(s, "123")
+	igual(cancelar(t), true); pasa(1); igual(s, "123")
+	igual(cancelar(t), false)
+	s = ""
+	every(0.1, i -> s ..= i, 3); pasa(1); igual(s, "123")
+	s = ""
+	every(0.1, function(i) s ..= i if i == 2 then return false end end); pasa(1); igual(s, "12")
+	s = ""
+	despues(0.5, (a, b) -> s = a .. b, "x", "y"); pasa(0.4); igual(s, ""); pasa(0.2); igual(s, "xy")
+	local d = after(0.5, () -> s = "no"); cancel(d); pasa(1); igual(s, "xy")
+end
+
+do  -- eventos
+	s = ""
+	llamar(function()
+		esperarBeat(); s ..= "1"
+		esperarBeat(4); s ..= "5"
+		hastaBeat(10); s ..= "10"
+		hastaBeat(3); s ..= "ya"
+		igual(waitFor("onSongStart"), "dato"); s ..= "fin"
+	end)
+	local vistos = {}
+	for b = 0, 12 do
+		LuaJ.signal("beat", b)
+		vistos[b] = s
+	end
+	igual(vistos[0], "1"); igual(vistos[3], "1"); igual(vistos[4], "15")
+	igual(vistos[9], "15"); igual(vistos[10], "1510ya")
+	LuaJ.signal("onSongStart", "dato"); igual(s, "1510yafin")
+	s = ""
+	llamar(function() while true do esperarStep(4) s ..= "x" end end)
+	for i = 1, 17 do LuaJ.signal("step", i) end
+	igual(s, "xxxx")
+	LuaJ.reset()
+end
+
+do  -- varias a la vez, en orden
+	s = ""
+	spawn(function() esperar(0.3) s ..= "c" end)
+	spawn(function() esperar(0.1) s ..= "a" end)
+	spawn(function() esperar(0.2) s ..= "b" end)
+	LuaJ.update(1)  -- todas en el mismo cuadro
+	igual(s, "abc")
+	s = ""
+	for i in 0...5 do spawn(n -> do esperar(0.1) s ..= n end, i) end
+	pasa(0.2); igual(s, "01234")
+	task.defer(() -> s = "d"); igual(s, "01234"); LuaJ.update(0); igual(s, "d")
+end
+
+do  -- errores
+	local avisos = {}
+	LuaJ.onerror = (e, co) -> table.insert(avisos, e)
+	local bien, e = llamar(function() local x = nil; x.y = 1 end)
+	igual(bien, false); igual(e:contains("no se puede leer ni cambiar un campo de la variable 'x', porque es nil"), true, e)
+	spawn(function() esperar(0.1) noexiste() end)
+	pasa(0.2)
+	igual(#avisos, 1); igual(avisos[1]:contains("la función 'noexiste' no existe"), true)
+	-- después de un error todo sigue
+	igual(select(2, llamar(() -> 5)), 5)
+	-- dentro de un try
+	s = ""
+	llamar(function()
+		try
+			esperar(0.1)
+			error("pum", 0)
+		catch e
+			s ..= e
+			esperar(0.1)
+		finally
+			s ..= "!"
+		end
+		s ..= "fin"
+	end)
+	igual(s, ""); LuaJ.update(0.1); igual(s, "pum"); LuaJ.update(0.1); igual(s, "pum!fin")
+end
+
+do  -- las corrutinas se vuelven a usar
+	local distintas, cuantas = {}, 0
+	for i = 1, 100 do
+		llamar(function()
+			local co = coroutine.running()
+			if !distintas[co] then distintas[co] = true cuantas++ end
+		end)
+	end
+	igual(cuantas, 1)
+	-- adentro de una llamada se puede llamar a otra
+	igual(select(2, llamar(() -> select(2, llamar(() -> 5)) + 1)), 6)
+end
+
+print(`tareas.luajx: {ok} pruebas bien`)

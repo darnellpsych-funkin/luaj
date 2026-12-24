@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include "lua.h"
+#include "luaj.h"
 
 #include "lctype.h"
 #include "ldebug.h"
@@ -484,11 +485,26 @@ unsigned luaO_tostringbuff (const TValue *obj, char *buff) {
 
 
 /*
+** LuaJ: like 'luaO_tostringbuff', but with LUAJ_COMPAT floats are written
+** as in Lua 5.1 (5.0 is "5" and 0.1 + 0.2 is "0.3").
+*/
+unsigned luaO_jtostringbuff (lua_State *L, const TValue *obj, char *buff) {
+  if ((G(L)->luaj & LUAJ_COMPAT) && ttisfloat(obj)) {
+    int len = l_sprintf(buff, LUA_N2SBUFFSZ, "%.14g",
+                              cast(double, fltvalue(obj)));
+    return cast_uint(len);
+  }
+  else
+    return luaO_tostringbuff(obj, buff);
+}
+
+
+/*
 ** Convert a number object to a Lua string, replacing the value at 'obj'
 */
 void luaO_tostring (lua_State *L, TValue *obj) {
   char buff[LUA_N2SBUFFSZ];
-  unsigned len = luaO_tostringbuff(obj, buff);
+  unsigned len = luaO_jtostringbuff(L, obj, buff);
   setsvalue(L, obj, luaS_newlstr(L, buff, len));
 }
 
@@ -612,7 +628,7 @@ static void addstr2buff (BuffFS *buff, const char *str, size_t slen) {
 */
 static void addnum2buff (BuffFS *buff, TValue *num) {
   char numbuff[LUA_N2SBUFFSZ];
-  unsigned len = luaO_tostringbuff(num, numbuff);
+  unsigned len = luaO_jtostringbuff(buff->L, num, numbuff);
   addstr2buff(buff, numbuff, len);
 }
 

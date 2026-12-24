@@ -183,6 +183,8 @@ typedef struct FuncState {
   lu_byte freereg;  /* first free register */
   lu_byte iwthabs;  /* instructions issued since last absolute line info */
   lu_byte needclose;  /* function needs to close upvalues when returning */
+  lu_byte *jtry;  /* LuaJ: function is the body of a 'try'; it points to
+                     the ways out of the 'try' that its code uses */
 } FuncState;
 
 
@@ -191,7 +193,8 @@ LUAI_FUNC void luaY_checklimit (FuncState *fs, int v, int l,
                                 const char *what);
 LUAI_FUNC LClosure *luaY_parser (lua_State *L, ZIO *z, Table *anchor,
                                  Mbuffer *buff, Dyndata *dyd,
-                                 const char *name, int firstchar);
+                                 const char *name, int firstchar,
+                                 int dialect);
 
 
 #endif
