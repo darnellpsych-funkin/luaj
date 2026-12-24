@@ -159,6 +159,7 @@ lib[5] = function(name, parent)
 		end
 	end
 	local super = parent or base
+	if parent and LuaJ.super then super = LuaJ.super(parent) end
 	local cls = {__name = name, __super = parent or nil}
 	-- el constructor, si la clase no tiene uno, es el de la clase de arriba
 	cls.__new = function(...) return super.__new(...) end
@@ -786,7 +787,8 @@ do
 	end
 
 	-- La función que tiene el nombre más parecido. Busca en las del script y
-	-- en LuaJ.names (el engine pone ahí los nombres de las suyas).
+	-- en LuaJ.names (el engine pone ahí una lista con los nombres de las
+	-- suyas, o una función que la devuelve).
 	local function similar(name)
 		local lower = name:lower()
 		local best
@@ -800,9 +802,9 @@ do
 		for k, v in next, _G do
 			if type(k) == "string" and type(v) == "function" then check(k) end
 		end
-		for k in next, LuaJ.names or {} do
-			if type(k) == "string" then check(k) end
-		end
+		local names = LuaJ.names
+		if type(names) == "function" then names = names() end
+		for _, other in ipairs(names or {}) do check(other) end
 		return best
 	end
 

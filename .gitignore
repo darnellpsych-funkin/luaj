@@ -13,3 +13,10 @@ testes/libs/all
 
 temp
 lua
+
+# LuaJ
+/luaj
+/luaj.exe
+/luaj_web.js
+pruebas/haxe/out/
+pruebas/haxe/prueba.js
