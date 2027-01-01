@@ -22,9 +22,9 @@ end
 
 | Engine | Estado |
 |---|---|
-| [Flux Engine](https://github.com/darnellpsych-funkin/FNF-FluxEngine) (Psych Engine 1.0.4) | Viene incluido |
-| [Flux Slice Engine](https://github.com/darnellpsych-funkin/Flux-Slice-Engine) (P-Slice Engine 3.4) | Viene incluido |
-| [basegame Flux Slice Engine](https://github.com/darnellpsych-funkin/basegame-Flux-Slice-Engine) (el juego base, V-Slice) | Viene incluido |
+| [SKEngine](https://github.com/darnellpsych-funkin/FNF-SKEngine) (Psych Engine 1.0.4) | Viene incluido |
+| [SK Slice Engine](https://github.com/darnellpsych-funkin/SK-Slice-Engine) (P-Slice Engine 3.4) | Viene incluido |
+| [basegame SK Slice Engine](https://github.com/darnellpsych-funkin/basegame-SK-Slice-Engine) (el juego base, V-Slice) | Viene incluido |
 | Otros engines hechos en Haxe | Se puede agregar: ver [Ponerlo en otro engine](#ponerlo-en-otro-engine) |
 
 > No tiene nada que ver con el [LuaJ de Java](https://github.com/luaj/luaj): solo se llama igual.
@@ -153,7 +153,7 @@ En los `.luaj` y `.luajx` también se pueden usar los modcharts, con las funcion
 
 ## 3D
 
-En los engines que tienen [FoxLite](https://github.com/dwdvIl/foxlite) (Flux Engine, Flux Slice Engine y su versión del juego base) un mundo en 3D se arma así:
+En los engines que tienen [FoxLite](https://github.com/dwdvIl/foxlite) (SKEngine, SK Slice Engine y su versión del juego base) un mundo en 3D se arma así:
 
 ```lua
 local mundo, casa
@@ -269,7 +269,7 @@ script.call('onBeatHit');
 script.destroy();
 ```
 
-Todo lo que se puede cambiar (cómo se buscan las clases, los archivos, los mensajes, otros lenguajes para `require`) está explicado en [`src/luaj/LuaJ.hx`](src/luaj/LuaJ.hx). Las escenas 3D usan las funciones que devuelve `LuaJ.function3D(nombre)`: las de Flux están en [`Flux3D.hx`](https://github.com/darnellpsych-funkin/FNF-FluxEngine/blob/main/source/flux/foxlite/Flux3D.hx). Para un engine con las funciones de Lua de Psych, mira cómo lo hace Flux Engine en [`FluxLuaJPsych.hx`](https://github.com/darnellpsych-funkin/FNF-FluxEngine/blob/main/source/flux/scripting/FluxLuaJPsych.hx).
+Todo lo que se puede cambiar (cómo se buscan las clases, los archivos, los mensajes, otros lenguajes para `require`) está explicado en [`src/luaj/LuaJ.hx`](src/luaj/LuaJ.hx). Las escenas 3D usan las funciones que devuelve `LuaJ.function3D(nombre)`: las de SKEngine están en [`Flux3D.hx`](https://github.com/darnellpsych-funkin/FNF-SKEngine/blob/main/source/flux/foxlite/Flux3D.hx). Para un engine con las funciones de Lua de Psych, mira cómo lo hace SKEngine en [`FluxLuaJPsych.hx`](https://github.com/darnellpsych-funkin/FNF-SKEngine/blob/main/source/flux/scripting/FluxLuaJPsych.hx).
 
 En HTML5 la VM va en un archivo aparte: `herramientas/web.sh` crea `luaj_web.js` (hace falta Emscripten) y la página lo tiene que cargar antes que el juego.
 
